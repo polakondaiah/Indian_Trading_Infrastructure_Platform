@@ -1,0 +1,178 @@
+"""REST API routes for the trading terminal backend."""
+
+from __future__ import annotations
+
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException
+
+from trading_platform.api.context import AppContext, get_context
+from trading_platform.domain.models import (
+    ExecutionRequest,
+    Order,
+    OrderRequest,
+    Position,
+    Trade,
+)
+from trading_platform.oms.services import (
+    OrderInWrongStateError,
+    OrderNotFoundError,
+)
+
+router = APIRouter(prefix="/api")
+ContextDep = Annotated[AppContext, Depends(get_context)]
+
+
+@router.post("/orders")
+async def create_order(request: OrderRequest, ctx: ContextDep) -> dict:
+    response = await ctx.oms.create_order(request)
+    if response.accepted:
+        # Auto-send validated orders to the execution gateway so simulated
+        # fills can flow back through the OMS.
+        await ctx.oms.send_order(response.order_id)
+    return {
+        "order_id": response.order_id,
+        "client_order_id": response.client_order_id,
+        "status": response.status.value,
+        "accepted": response.accepted,
+        "message": response.message,
+    }
+
+
+@router.get("/orders")
+async def list_orders(ctx: ContextDep, user_id: str | None = None) -> list[dict]:
+    return [_serialize_order(o) for o in ctx.oms.list_orders(user_id=user_id)]
+
+
+@router.get("/orders/{order_id}")
+async def get_order(order_id: str, ctx: ContextDep) -> dict:
+    try:
+        return _serialize_order(ctx.oms.get_order(order_id))
+    except OrderNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get("/orders/{order_id}/events")
+async def get_order_events(order_id: str, ctx: ContextDep) -> list[dict]:
+    try:
+        ctx.oms.get_order(order_id)
+    except OrderNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return [
+        {
+            "event_type": e.event_type,
+            "previous_status": e.previous_status.value if e.previous_status else None,
+            "new_status": e.new_status.value if e.new_status else None,
+            "occurred_at": e.occurred_at.isoformat(),
+        }
+        for e in ctx.oms.get_order_events(order_id)
+    ]
+
+
+@router.post("/orders/{order_id}/cancel")
+async def cancel_order(order_id: str, ctx: ContextDep) -> dict:
+    try:
+        return _serialize_order(await ctx.oms.cancel_order(order_id))
+    except OrderNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except OrderInWrongStateError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.get("/positions")
+async def list_positions(ctx: ContextDep, account_id: str | None = None) -> list[dict]:
+    positions = ctx.position_engine.store().all()
+    if account_id is not None:
+        positions = [p for p in positions if p.account_id == account_id]
+    return [_serialize_position(p) for p in positions]
+
+
+@router.get("/trades")
+async def list_trades(ctx: ContextDep, order_id: str | None = None) -> list[dict]:
+    return [_serialize_trade(t) for t in ctx.oms.list_trades(order_id=order_id)]
+
+
+@router.post("/executions")
+async def create_execution(request: ExecutionRequest, ctx: ContextDep) -> dict:
+    from trading_platform.execution.algorithms import build_algorithm
+    from trading_platform.execution.services import ExecutionEngine
+
+    engine = ExecutionEngine(ctx.oms, build_algorithm(request.algorithm))
+    state = await engine.start(request)
+    return {
+        "execution_id": state.execution_id,
+        "status": state.status.value,
+        "executed_quantity": state.executed_quantity,
+        "remaining_quantity": state.remaining_quantity,
+        "target_quantity": state.target_quantity,
+    }
+
+
+@router.get("/executions/{execution_id}")
+async def get_execution(execution_id: str, ctx: ContextDep) -> dict:
+    from trading_platform.execution.services import ExecutionNotFoundError
+
+    try:
+        state = ctx.execution_engine.get_execution(execution_id)
+    except ExecutionNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="execution not found") from exc
+    return {
+        "execution_id": state.execution_id,
+        "status": state.status.value,
+        "executed_quantity": state.executed_quantity,
+        "remaining_quantity": state.remaining_quantity,
+        "target_quantity": state.target_quantity,
+    }
+
+
+def _serialize_order(order: Order) -> dict:
+    return {
+        "order_id": order.order_id,
+        "client_order_id": order.client_order_id,
+        "parent_order_id": order.parent_order_id,
+        "strategy_id": order.strategy_id,
+        "user_id": order.user_id,
+        "account_id": order.account_id,
+        "exchange": order.exchange.value,
+        "symbol": order.symbol,
+        "instrument_id": order.instrument_id,
+        "side": order.side.value,
+        "order_type": order.order_type.value,
+        "quantity": order.quantity,
+        "filled_quantity": order.filled_quantity,
+        "remaining_quantity": order.remaining_quantity,
+        "price": str(order.price) if order.price is not None else None,
+        "status": order.status.value,
+        "average_fill_price": str(order.average_fill_price),
+        "exchange_order_id": order.exchange_order_id,
+        "created_at": order.created_at.isoformat(),
+        "updated_at": order.updated_at.isoformat(),
+    }
+
+
+def _serialize_trade(trade: Trade) -> dict:
+    return {
+        "trade_id": trade.trade_id,
+        "order_id": trade.order_id,
+        "execution_id": trade.execution_id,
+        "symbol": trade.symbol,
+        "side": trade.side.value,
+        "quantity": trade.quantity,
+        "price": str(trade.price),
+        "executed_at": trade.executed_at.isoformat(),
+    }
+
+
+def _serialize_position(position: Position) -> dict:
+    return {
+        "account_id": position.account_id,
+        "instrument_id": position.instrument_id,
+        "exchange": position.exchange.value,
+        "symbol": position.symbol,
+        "quantity": position.quantity,
+        "average_cost": str(position.average_cost),
+        "realized_pnl": str(position.realized_pnl),
+        "unrealized_pnl": str(position.unrealized_pnl),
+        "last_price": str(position.last_price) if position.last_price is not None else None,
+        "updated_at": position.updated_at.isoformat(),
+    }
