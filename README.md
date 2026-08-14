@@ -12,9 +12,10 @@ trading stack:
   POV) that break a parent order into child orders routed through the OMS.
 
 Phase 1 delivers a production-quality OMS core with a deterministic paper
-gateway. Real exchange connectivity (e.g. the NSE NNF protocol) is a later
-phase; the `ExecutionGateway` abstraction is designed so a future NNF adapter
-plugs in without touching the OMS or domain layers.
+gateway. Phase 3 adds a full offline NNF protocol layer (codec, adapter, and a
+loopback exchange over real TCP). Live NSE NNF connectivity over a real socket
+is a later phase; the `ExecutionGateway` abstraction is designed so the NNF
+adapter plugs in without touching the OMS or domain layers.
 
 ## Architecture
 
@@ -147,12 +148,52 @@ cd frontend && npm run build   # tsc --noEmit + vite build
 1. **Phase 1 (complete):** OMS core, risk engine, state machine, deterministic
    paper gateway, persistence, REST + WebSocket terminal, TWAP/POV execution
    engine.
-2. **Phase 2 (current):** market-driven paper execution (bid/ask fills,
+2. **Phase 2 (complete):** market-driven paper execution (bid/ask fills,
    partial fills), simulated market data feed + REST/WS market-data endpoints,
    position mark-to-market, POV observed-volume sizing, persistent-storage
    wiring with a PAPER-001 dev seed, a React + TypeScript + Vite trading
    terminal, and an offline NNF protocol foundation (message header, sign-on,
    order-entry codec, spec-derived synthetic fixtures, offline adapter).
-3. **Phase 3:** live broker/exchange gateways (NNF over a real socket),
+3. **Phase 3 (current):** full offline NNF protocol layer built from the NSE
+   NNF v9.49 specification: complete 316-byte MS_OE_REQUEST field map with
+   layout invariants, codec for the full response/confirmation message set
+   (order confirmations, modification/cancellation and their rejections,
+   order error, price confirmation/modification, sign-off, heartbeat, message
+   download records, invalid-length response), validation mappers for
+   modifications and cancellations, a synthetic-but-faithful exchange and
+   transport over a real asyncio TCP loopback (127.0.0.1, ephemeral port)
+   with length-based framing and partial-read handling, and a NNF adapter that
+   completes the sign-on handshake and awaits exchange confirmations. The OMS
+   drives this adapter unchanged as a normal `ExecutionGateway`.
+4. **Phase 4:** live broker/exchange gateways (NNF over a real socket),
    Redis-backed event bus, order routing, FIX/NNF reconnection handling, more
    algorithm families (VWAP, Iceberg), advanced risk controls.
+
+## NNF protocol coverage (Phase 3)
+
+Implemented against the NSE NNF v9.49 specification (appendix transcode list
+and Table 26 field maps):
+
+- **Sign-on:** 2300 in / 2301 out (278-byte MS_SIGNON).
+- **Order entry:** 2000 in; 2073 order confirmation, 2231 order error.
+- **Order modification:** 2040 in; 2074 modification confirmation,
+  2042 modification reject.
+- **Order cancellation:** 2070 in; 2075 cancellation confirmation,
+  2072 cancellation reject.
+- **Price:** 2012 price confirmation, 2013 price modification (106-byte
+  MS_PRICE_MODIFICATION with broker/trader id, order number, token, price).
+- **Session:** 2320 sign-off request, 2321 sign-off response, 23506 heartbeat,
+  2322 invalid-message-length response, 2302 MS_ERROR_RESPONSE (182 bytes).
+- **Message download:** 7000 request; 7011 header, 7021 data, 7031 trailer
+  records.
+
+The `FakeExchangeServer` keeps deterministic session/order state, assigns
+incrementing NNF order numbers, and validates every modification/cancellation
+against the referenced order (unknown, already-cancelled, and double-cancel
+are rejected with the appropriate transcode). The loopback exercises the wire
+protocol and transport integration only.
+
+**Intentionally unsupported (no live NSE compatibility):** real NSE socket
+connectivity/credentials, the exchange encryption and MD5 hashing, unsolicited
+trade/broadcast packets, real instrument-master token sourcing, trimmed
+structures (20000/20040/20070/20073/20074/20075), and the Redis event bus.

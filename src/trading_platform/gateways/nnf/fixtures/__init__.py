@@ -10,7 +10,16 @@ from __future__ import annotations
 from trading_platform.gateways.nnf.protocol.codec import encode
 from trading_platform.gateways.nnf.protocol.messages import (
     MESSAGE_HEADER,
+    ErrorResponseMessage,
+    HeartbeatMessage,
+    MessageDownloadRequest,
+    OrderCancellationMessage,
+    OrderConfirmationMessage,
     OrderEntryMessage,
+    OrderErrorMessage,
+    OrderModificationMessage,
+    PriceModificationMessage,
+    SignOffMessage,
     SignOnMessage,
 )
 
@@ -56,8 +65,147 @@ def build_order_entry() -> OrderEntryMessage:
     )
 
 
+def build_order_confirmation() -> OrderConfirmationMessage:
+    """A synthetic order confirmation per ORDER_CONFIRMATION (2073)."""
+    return OrderConfirmationMessage(
+        header=MESSAGE_HEADER(
+            transaction_code=2073,
+            alpha_char="NI",
+            message_length=316,
+        ),
+        order_number=1,
+        token_no=123456,
+        order_type=2,
+        buy_sell_indicator=1,
+        volume=100,
+        total_volume_remaining=100,
+        price=12000,
+        entry_date_time=1,
+        last_modified=2,
+    )
+
+
+def build_order_modification() -> OrderModificationMessage:
+    """A synthetic order modification request per ORDER_MOD_IN (2040)."""
+    return OrderModificationMessage(
+        header=MESSAGE_HEADER(
+            transaction_code=2040,
+            alpha_char="NI",
+            message_length=316,
+        ),
+        order_number=1,
+        modified_cancelled_by="T",
+        token_no=123456,
+        order_type=2,
+        buy_sell_indicator=1,
+        volume=50,
+        price=12100,
+    )
+
+
+def build_order_cancellation() -> OrderCancellationMessage:
+    """A synthetic order cancellation request per ORDER_CANCEL_IN (2070)."""
+    return OrderCancellationMessage(
+        header=MESSAGE_HEADER(
+            transaction_code=2070,
+            alpha_char="NI",
+            message_length=316,
+        ),
+        order_number=1,
+        modified_cancelled_by="T",
+        token_no=123456,
+        order_type=2,
+        buy_sell_indicator=1,
+    )
+
+
+def build_order_error() -> OrderErrorMessage:
+    """A synthetic order error response per ORDER_ERROR (2231)."""
+    return OrderErrorMessage(
+        header=MESSAGE_HEADER(
+            transaction_code=2231,
+            alpha_char="NI",
+            message_length=316,
+            error_code=9,
+        ),
+        order_number=1,
+        reason_code=1,
+    )
+
+
+def build_price_modification() -> PriceModificationMessage:
+    """A synthetic price modification request per PRICE_MOD (2013)."""
+    return PriceModificationMessage(
+        header=MESSAGE_HEADER(
+            transaction_code=2013,
+            alpha_char="NI",
+            message_length=106,
+        ),
+        token_no=123456,
+        order_number=1,
+        buy_sell_indicator=1,
+        price=12100,
+        volume=100,
+    )
+
+
+def build_error_response() -> ErrorResponseMessage:
+    """A synthetic general error response per ERROR_RESPONSE_OUT (2302)."""
+    return ErrorResponseMessage(
+        header=MESSAGE_HEADER(
+            transaction_code=2302,
+            alpha_char="  ",
+            message_length=182,
+        ),
+        key="123456",
+        error_message="ERR_INVALID_MSG_LENGTH",
+    )
+
+
+def build_signoff_request() -> SignOffMessage:
+    """A synthetic logoff request per SIGN_OFF_REQUEST_IN (2320)."""
+    return SignOffMessage(
+        header=MESSAGE_HEADER(
+            transaction_code=2320,
+            alpha_char="  ",
+            message_length=40,
+        )
+    )
+
+
+def build_heartbeat() -> HeartbeatMessage:
+    """A synthetic heartbeat per HEARTBEAT (23506)."""
+    return HeartbeatMessage(
+        header=MESSAGE_HEADER(
+            transaction_code=23506,
+            message_length=40,
+        )
+    )
+
+
+def build_download_request() -> MessageDownloadRequest:
+    """A synthetic message download request per DOWNLOAD_REQUEST (7000)."""
+    return MessageDownloadRequest(
+        header=MESSAGE_HEADER(
+            transaction_code=7000,
+            alpha_char="\x01",
+            message_length=48,
+        ),
+        sequence_number=0,
+    )
+
+
 #: Canonical encoded fixtures keyed by a descriptive name.
 NNF_FIXTURES: dict[str, bytes] = {
     "signon_request": encode(build_signon_request()),
     "order_entry_request": encode(build_order_entry()),
+    "order_confirmation": encode(build_order_confirmation()),
+    "order_modification_request": encode(build_order_modification()),
+    "order_cancellation_request": encode(build_order_cancellation()),
+    "order_error": encode(build_order_error()),
+    "price_modification_request": encode(build_price_modification()),
+    "error_response": encode(build_error_response()),
+    "signoff_request": encode(build_signoff_request()),
+    "heartbeat": encode(build_heartbeat()),
+    "download_request": encode(build_download_request()),
 }

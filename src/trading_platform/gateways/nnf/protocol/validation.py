@@ -10,12 +10,18 @@ from trading_platform.domain.enums import OrderType, Side
 from trading_platform.domain.models import OrderRequest
 from trading_platform.gateways.nnf.protocol.messages import (
     MESSAGE_HEADER,
+    MODIFIED_CANCELLED_BY,
     ORDER_TYPES,
+    OrderCancellationMessage,
     OrderEntryMessage,
+    OrderModificationMessage,
 )
 
 #: Supported NNF order types per the specification (subset modelled).
 SUPPORTED_ORDER_TYPES = set(ORDER_TYPES.keys())
+
+#: Valid Modified / CancelledBy values (spec MS_OM_REQUEST).
+SUPPORTED_MODIFIED_CANCELLED_BY = set(MODIFIED_CANCELLED_BY.keys())
 
 
 def validate_order_type(order_type: int) -> None:
@@ -51,23 +57,85 @@ def _token_no(request: OrderRequest) -> int:
     return abs(hash(request.instrument.instrument_id)) % 1_000_000
 
 
+def _entry_fields(request: OrderRequest) -> dict:
+    """Common MS_OE_REQUEST fields shared by entry, modification, cancellation."""
+    price_paise = 0 if request.price is None else int((request.price * 100).to_integral_value())
+    return {
+        "token_no": _token_no(request),
+        "order_type": map_order_type(request.order_type),
+        "buy_sell_indicator": map_side(request.side),
+        "volume": request.quantity,
+        "price": price_paise,
+        "disclosed_volume": request.quantity,
+        "broker_id": request.account_id[:5],
+    }
+
+
 def map_order_entry(request: OrderRequest) -> OrderEntryMessage:
     """Build an NNF order entry message from an internal order request.
 
     Prices are converted to paise (value * 100) per the specification.
     """
-    price_paise = 0 if request.price is None else int((request.price * 100).to_integral_value())
     return OrderEntryMessage(
         header=MESSAGE_HEADER(
             transaction_code=2000,
             alpha_char=request.instrument.symbol[:2],
             message_length=316,
         ),
-        token_no=_token_no(request),
-        order_type=map_order_type(request.order_type),
-        buy_sell_indicator=map_side(request.side),
-        volume=request.quantity,
-        price=price_paise,
-        disclosed_volume=request.quantity,
-        broker_id=request.account_id[:5],
+        **_entry_fields(request),
+    )
+
+
+def map_order_modification(
+    request: OrderRequest,
+    *,
+    order_number: int,
+    last_activity_reference: int = 0,
+    modified_cancelled_by: str = "T",
+) -> OrderModificationMessage:
+    """Build an ORDER_MOD_IN (2040) request.
+
+    Per the specification the modification request reuses the MS_OE_REQUEST
+    layout with OrderNumber identifying the order to modify and
+    Modified/CancelledBy indicating who performed the action.
+    """
+    if modified_cancelled_by not in SUPPORTED_MODIFIED_CANCELLED_BY:
+        raise ValueError(f"invalid Modified/CancelledBy value: {modified_cancelled_by}")
+    return OrderModificationMessage(
+        header=MESSAGE_HEADER(
+            transaction_code=2040,
+            alpha_char=request.instrument.symbol[:2],
+            message_length=316,
+        ),
+        order_number=order_number,
+        modified_cancelled_by=modified_cancelled_by,
+        last_activity_reference=last_activity_reference,
+        **_entry_fields(request),
+    )
+
+
+def map_order_cancellation(
+    request: OrderRequest,
+    *,
+    order_number: int,
+    last_activity_reference: int = 0,
+    modified_cancelled_by: str = "T",
+) -> OrderCancellationMessage:
+    """Build an ORDER_CANCEL_IN (2070) request.
+
+    Per the specification the cancellation request reuses the MS_OE_REQUEST
+    layout with OrderNumber identifying the order to cancel.
+    """
+    if modified_cancelled_by not in SUPPORTED_MODIFIED_CANCELLED_BY:
+        raise ValueError(f"invalid Modified/CancelledBy value: {modified_cancelled_by}")
+    return OrderCancellationMessage(
+        header=MESSAGE_HEADER(
+            transaction_code=2070,
+            alpha_char=request.instrument.symbol[:2],
+            message_length=316,
+        ),
+        order_number=order_number,
+        modified_cancelled_by=modified_cancelled_by,
+        last_activity_reference=last_activity_reference,
+        **_entry_fields(request),
     )

@@ -1,10 +1,11 @@
 """NNF protocol message structures.
 
 These structures mirror the field layouts from the NSE NNF v9.49
-specification (MESSAGE_HEADER, MS_SIGNON, MS_OE_REQUEST). Field offsets,
-types and packet lengths are transcribed from the specification tables; no
-fields are invented. Only the subset needed for the offline foundation is
-modelled.
+specification (MESSAGE_HEADER, MS_SIGNON, MS_OE_REQUEST, PRICE_MOD,
+MS_ERROR_RESPONSE, MS_MESSAGE_DOWNLOAD, SIGNOFF). Field offsets, types and
+packet lengths are transcribed from the specification tables; no fields are
+invented. Only the interactive request/response subset needed for the offline
+adapter is modelled.
 """
 
 from __future__ import annotations
@@ -61,7 +62,7 @@ class MESSAGE_HEADER(BaseModel):
 
 
 # ---------------------------------------------------------------------------
-# MS_SIGNON (spec Table 6, 278 bytes, transcodes 2300/2301)
+# Message base
 # ---------------------------------------------------------------------------
 
 
@@ -103,7 +104,22 @@ class SignOnMessage(MessagePacket):
 
 
 # ---------------------------------------------------------------------------
-# MS_OE_REQUEST (spec Table 26/27, 316 bytes, transcode 2000)
+# MS_ERROR_RESPONSE (spec, 182 bytes, transcode ERROR_RESPONSE_OUT 2302)
+# ---------------------------------------------------------------------------
+
+
+class ErrorResponseMessage(MessagePacket):
+    """General error response (header + Key + ErrorMessage)."""
+
+    key: str = ""
+    error_message: str = ""
+
+    packet_length: ClassVar[int] = 182
+    transaction_code: ClassVar[int] = 2302
+
+
+# ---------------------------------------------------------------------------
+# MS_OE_REQUEST (spec Table 26/27/28/29, 316 bytes, transcode 2000)
 # ---------------------------------------------------------------------------
 #: OrderType values from the spec (ORDER_TYPE section).
 ORDER_TYPES = {
@@ -117,26 +133,244 @@ BUY_SELL_INDICATOR = {
     2: "SELL",
 }
 
+#: Modified / CancelledBy values (spec MS_OM_REQUEST / order management).
+MODIFIED_CANCELLED_BY = {
+    "T": "TRADER",
+    "B": "BRANCH_MANAGER",
+    "M": "CORPORATE_MANAGER",
+    "C": "EXCHANGE",
+}
+
+#: Open / Close indicator values (spec MS_OE_REQUEST).
+OPEN_CLOSE_INDICATOR = {
+    "O": "OPEN",
+    "C": "CLOSE",
+}
+
+#: Pro / Client indicator values (spec MS_OE_REQUEST).
+PRO_CLIENT_INDICATOR = {
+    1: "CLIENT",
+    2: "BROKER",
+}
+
 
 class OrderEntryMessage(MessagePacket):
-    """Order entry request. Only core fields used for mapping are modelled."""
+    """Order entry request (BOARD_LOT_IN 2000) and its response variants.
 
+    The full MS_OE_REQUEST field layout (spec Table 26) is modelled. Bit-flag
+    structures (ST_ORDER_FLAGS, ADDITIONAL_ORDER_FLAGS, filler bits) and the
+    reserved fields are intentionally not decoded; they occupy reserved byte
+    ranges that remain untouched on the wire (see codec invariants).
+    """
+
+    participant_type: str = ""
+    competitor_period: int = 0
+    solicitor_period: int = 0
+    modified_cancelled_by: str = ""
+    reason_code: int = 0
     token_no: int = 0
+    # CONTRACT_DESC (spec Table 27) sub-fields.
+    instrument_name: str = ""
+    symbol: str = ""
+    expiry_date: int = 0
+    strike_price: int = 0
+    option_type: str = ""
+    ca_level: int = 0
+    counter_party_broker_id: str = ""
+    closeout_flag: str = ""
     order_type: int = 0
     order_number: int = 0
     account_number: str = ""
     book_type: int = 0
     buy_sell_indicator: int = 0
+    disclosed_volume: int = 0
+    disclosed_volume_remaining: int = 0
+    total_volume_remaining: int = 0
     volume: int = 0
+    volume_filled_today: int = 0
     price: int = 0
     trigger_price: int = 0
-    disclosed_volume: int = 0
+    good_till_date: int = 0
+    entry_date_time: int = 0
+    minimum_fill: int = 0
+    last_modified: int = 0
+    branch_id: int = 0
+    trader_id: int = 0
     broker_id: str = ""
+    open_close: str = ""
+    settlor: str = ""
+    pro_client_indicator: int = 0
+    settlement_period: int = 0
+    nnf_field: int = 0
+    mkt_replay: int = 0
     pan: str = ""
     algo_id: int = 0
+    last_activity_reference: int = 0
 
     packet_length: ClassVar[int] = 316
     transaction_code: ClassVar[int] = 2000
+
+
+class OrderModificationMessage(OrderEntryMessage):
+    """Order modification request (ORDER_MOD_IN 2040)."""
+
+    transaction_code: ClassVar[int] = 2040
+
+
+class OrderModificationRejectMessage(OrderEntryMessage):
+    """Order modification rejection (ORDER_MOD_REJECT 2042)."""
+
+    transaction_code: ClassVar[int] = 2042
+
+
+class OrderCancellationMessage(OrderEntryMessage):
+    """Order cancellation request (ORDER_CANCEL_IN 2070)."""
+
+    transaction_code: ClassVar[int] = 2070
+
+
+class OrderCancellationRejectMessage(OrderEntryMessage):
+    """Order cancellation rejection (ORDER_CANCEL_REJECT 2072)."""
+
+    transaction_code: ClassVar[int] = 2072
+
+
+class OrderConfirmationMessage(OrderEntryMessage):
+    """Order confirmation (ORDER_CONFIRMATION 2073)."""
+
+    transaction_code: ClassVar[int] = 2073
+
+
+class OrderModificationConfirmationMessage(OrderEntryMessage):
+    """Order modification confirmation (ORDER_MOD_CONFIRMATION 2074)."""
+
+    transaction_code: ClassVar[int] = 2074
+
+
+class OrderCancellationConfirmationMessage(OrderEntryMessage):
+    """Order cancellation confirmation (ORDER_CANCEL_CONFIRMATION 2075)."""
+
+    transaction_code: ClassVar[int] = 2075
+
+
+class PriceConfirmationMessage(OrderEntryMessage):
+    """Price confirmation (PRICE_CONFIRMATION 2012)."""
+
+    transaction_code: ClassVar[int] = 2012
+
+
+class OrderErrorMessage(OrderEntryMessage):
+    """Order error (ORDER_ERROR 2231)."""
+
+    transaction_code: ClassVar[int] = 2231
+
+
+# ---------------------------------------------------------------------------
+# PRICE_MOD (spec Table 30, 106 bytes, transcodes 2013/20406)
+# ---------------------------------------------------------------------------
+
+
+class PriceModificationMessage(MessagePacket):
+    """Price modification request/ack (PRICE_MOD_IN 2013 / PRICE_MOD_ACK_IN)."""
+
+    token_no: int = 0
+    trader_id: int = 0
+    order_number: int = 0
+    buy_sell_indicator: int = 0
+    price: int = 0
+    volume: int = 0
+    last_modified: int = 0
+    reference: str = ""
+    last_activity_reference: int = 0
+
+    packet_length: ClassVar[int] = 106
+    transaction_code: ClassVar[int] = 2013
+
+
+# ---------------------------------------------------------------------------
+# MS_SIGNOFF / SIGNOFF_OUT (spec, transcodes 2320/2321)
+# ---------------------------------------------------------------------------
+
+
+class SignOffMessage(MessagePacket):
+    """Logoff request (SIGN_OFF_REQUEST_IN 2320); header only per spec."""
+
+    packet_length: ClassVar[int] = 40
+    transaction_code: ClassVar[int] = 2320
+
+
+class SignOffOutMessage(MessagePacket):
+    """Logoff confirmation (SIGN_OFF_REQUEST_OUT 2321)."""
+
+    user_id: int = 0
+
+    packet_length: ClassVar[int] = 190
+    transaction_code: ClassVar[int] = 2321
+
+
+# ---------------------------------------------------------------------------
+# HEARTBEAT (spec, 40 bytes, transcode 23506)
+# ---------------------------------------------------------------------------
+
+
+class HeartbeatMessage(MessagePacket):
+    """Heartbeat exchange; carries only the message header."""
+
+    packet_length: ClassVar[int] = 40
+    transaction_code: ClassVar[int] = 23506
+
+
+# ---------------------------------------------------------------------------
+# MS_MESSAGE_DOWNLOAD (spec Table 24, 48 bytes, transcode 7000)
+# ---------------------------------------------------------------------------
+
+
+class MessageDownloadRequest(MessagePacket):
+    """Message download request (DOWNLOAD_REQUEST 7000)."""
+
+    sequence_number: int = 0
+
+    packet_length: ClassVar[int] = 48
+    transaction_code: ClassVar[int] = 7000
+
+
+class DownloadHeaderMessage(MessagePacket):
+    """Message download header record (HEADER_RECORD 7011); header only."""
+
+    packet_length: ClassVar[int] = 40
+    transaction_code: ClassVar[int] = 7011
+
+
+class DownloadDataMessage(MessagePacket):
+    """Message download data record (MESSAGE_RECORD 7021)."""
+
+    packet_length: ClassVar[int] = 40
+    transaction_code: ClassVar[int] = 7021
+
+
+class DownloadTrailerMessage(MessagePacket):
+    """Message download trailer record (TRAILER_RECORD 7031); header only."""
+
+    packet_length: ClassVar[int] = 40
+    transaction_code: ClassVar[int] = 7031
+
+
+# ---------------------------------------------------------------------------
+# INVALID_MSG_LENGTH_RESPONSE (spec, transcode 2322)
+# ---------------------------------------------------------------------------
+
+
+class InvalidMessageLengthResponseMessage(MessagePacket):
+    """Invalid message length response; echoes the offending packet.
+
+    The spec states the host returns the same incoming packet structure with
+    the transcode set to 2322 and the error code ERR_INVALID_MSG_LENGTH. The
+    body therefore mirrors whatever request was sent; only the header is
+    modelled.
+    """
+
+    packet_length: ClassVar[int] = 40
+    transaction_code: ClassVar[int] = 2322
 
 
 # ---------------------------------------------------------------------------
@@ -144,7 +378,31 @@ class OrderEntryMessage(MessagePacket):
 # ---------------------------------------------------------------------------
 
 SUPPORTED_TRANSCODES: dict[int, type[BaseModel]] = {
+    # Interactive session
     2300: SignOnMessage,
     2301: SignOnMessage,
+    2302: ErrorResponseMessage,
+    2320: SignOffMessage,
+    2321: SignOffOutMessage,
+    2322: InvalidMessageLengthResponseMessage,
+    23506: HeartbeatMessage,
+    # Order entry / response family (all share MS_OE_REQUEST)
     2000: OrderEntryMessage,
+    2012: PriceConfirmationMessage,
+    2040: OrderModificationMessage,
+    2042: OrderModificationRejectMessage,
+    2070: OrderCancellationMessage,
+    2072: OrderCancellationRejectMessage,
+    2073: OrderConfirmationMessage,
+    2074: OrderModificationConfirmationMessage,
+    2075: OrderCancellationConfirmationMessage,
+    2231: OrderErrorMessage,
+    # Price modification
+    2013: PriceModificationMessage,
+    20406: PriceModificationMessage,
+    # Message download
+    7000: MessageDownloadRequest,
+    7011: DownloadHeaderMessage,
+    7021: DownloadDataMessage,
+    7031: DownloadTrailerMessage,
 }
