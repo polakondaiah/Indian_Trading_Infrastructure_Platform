@@ -266,6 +266,96 @@ class OrderErrorMessage(OrderEntryMessage):
 
 
 # ---------------------------------------------------------------------------
+# MS_TRADE_CONFIRM (spec Table 37, 296 bytes, transcode 2222)
+# ---------------------------------------------------------------------------
+#: ActivityType values from the spec (MS_TRADE_CONFIRM).
+TRADE_ACTIVITY_TYPES = {
+    "B": "BUY",
+    "S": "SELL",
+}
+
+
+class TradeConfirmationMessage(MessagePacket):
+    """Trade/execution report (TRADE_CONFIRMATION 2222).
+
+    Unsolicited message generated when an order of the trader trades completely
+    or partially (spec Chapter 7). The 296-byte layout is shared with the
+    trade-family messages that reuse MS_TRADE_CONFIRM.
+    """
+
+    response_order_number: int = 0
+    broker_id: str = ""
+    trader_number: int = 0
+    account_number: str = ""
+    buy_sell_indicator: int = 0
+    original_volume: int = 0
+    disclosed_volume: int = 0
+    remaining_volume: int = 0
+    disclosed_volume_remaining: int = 0
+    price: int = 0
+    good_till_date: int = 0
+    fill_number: int = 0
+    fill_quantity: int = 0
+    fill_price: int = 0
+    volume_filled_today: int = 0
+    activity_type: str = ""
+    activity_time: int = 0
+    counter_trader_order_number: int = 0
+    counter_broker_id: str = ""
+    token_no: int = 0
+    # CONTRACT_DESC (spec Table 27) sub-fields.
+    instrument_name: str = ""
+    symbol: str = ""
+    expiry_date: int = 0
+    strike_price: int = 0
+    option_type: str = ""
+    ca_level: int = 0
+    open_close: str = ""
+    old_open_close: str = ""
+    book_type: str = ""
+    old_account_number: str = ""
+    participant: str = ""
+    old_participant: str = ""
+    pan: str = ""
+    old_pan: str = ""
+    algo_id: int = 0
+    last_activity_reference: int = 0
+
+    packet_length: ClassVar[int] = 296
+    transaction_code: ClassVar[int] = 2222
+
+
+class OnStopNotificationMessage(TradeConfirmationMessage):
+    """Stop-loss order triggering (ON_STOP_NOTIFICATION 2212)."""
+
+    transaction_code: ClassVar[int] = 2212
+
+
+class TradeCancellationConfirmationMessage(TradeConfirmationMessage):
+    """Trade cancellation confirmation (TRADE_CANCEL_CONFIRM 2282)."""
+
+    transaction_code: ClassVar[int] = 2282
+
+
+class TradeCancellationRejectMessage(TradeConfirmationMessage):
+    """Trade cancellation rejection (TRADE_CANCEL_REJECT 2286)."""
+
+    transaction_code: ClassVar[int] = 2286
+
+
+class TradeModificationConfirmationMessage(TradeConfirmationMessage):
+    """Trade modification confirmation (TRADE_MODIFY_CONFIRM 2287)."""
+
+    transaction_code: ClassVar[int] = 2287
+
+
+class TradeModificationRejectMessage(TradeConfirmationMessage):
+    """Trade modification rejection (TRADE_MODIFY_REJECT 2288)."""
+
+    transaction_code: ClassVar[int] = 2288
+
+
+# ---------------------------------------------------------------------------
 # PRICE_MOD (spec Table 30, 106 bytes, transcodes 2013/20406)
 # ---------------------------------------------------------------------------
 
@@ -400,6 +490,13 @@ SUPPORTED_TRANSCODES: dict[int, type[BaseModel]] = {
     # Price modification
     2013: PriceModificationMessage,
     20406: PriceModificationMessage,
+    # Trade / execution family (all share MS_TRADE_CONFIRM)
+    2212: OnStopNotificationMessage,
+    2222: TradeConfirmationMessage,
+    2282: TradeCancellationConfirmationMessage,
+    2286: TradeCancellationRejectMessage,
+    2287: TradeModificationConfirmationMessage,
+    2288: TradeModificationRejectMessage,
     # Message download
     7000: MessageDownloadRequest,
     7011: DownloadHeaderMessage,

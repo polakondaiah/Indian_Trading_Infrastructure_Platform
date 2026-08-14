@@ -13,9 +13,11 @@ from trading_platform.gateways.nnf.protocol.messages import (
     MESSAGE_HEADER,
     OrderEntryMessage,
     SignOnMessage,
+    TradeConfirmationMessage,
 )
 from trading_platform.gateways.nnf.protocol.validation import (
     map_order_entry,
+    map_trade_confirmation,
     validate_order_type,
 )
 
@@ -224,6 +226,58 @@ class TestValidation:
     def test_map_sell_side(self) -> None:
         message = map_order_entry(make_request(side=Side.SELL))
         assert message.buy_sell_indicator == 2
+
+
+class TestTradeConfirmationMapping:
+    def _confirmation(self, **overrides) -> TradeConfirmationMessage:
+        message = TradeConfirmationMessage(
+            header=MESSAGE_HEADER(transaction_code=2222, message_length=296),
+            response_order_number=1,
+            broker_id="BR001",
+            buy_sell_indicator=1,
+            original_volume=75,
+            remaining_volume=0,
+            price=12000,
+            fill_number=3,
+            fill_quantity=75,
+            fill_price=12050,
+            volume_filled_today=75,
+            activity_type="B",
+            token_no=123456,
+        )
+        return message.model_copy(update=overrides)
+
+    def test_maps_fill_to_execution(self) -> None:
+        execution = map_trade_confirmation(
+            self._confirmation(),
+            order_id="co-1",
+            exchange_order_id="NNF-0000000001",
+            execution_id="EXEC-NNF-000001",
+        )
+        assert execution.order_id == "co-1"
+        assert execution.exchange_order_id == "NNF-0000000001"
+        assert execution.execution_id == "EXEC-NNF-000001"
+        assert execution.side == Side.BUY
+        assert execution.quantity == 75
+        assert execution.price == Decimal("120.50")
+
+    def test_maps_sell_side(self) -> None:
+        execution = map_trade_confirmation(
+            self._confirmation(buy_sell_indicator=2),
+            order_id="co-1",
+            exchange_order_id="NNF-0000000001",
+            execution_id="x",
+        )
+        assert execution.side == Side.SELL
+
+    def test_rejects_unknown_buy_sell_indicator(self) -> None:
+        with pytest.raises(ValueError):
+            map_trade_confirmation(
+                self._confirmation(buy_sell_indicator=9),
+                order_id="co-1",
+                exchange_order_id="NNF-0000000001",
+                execution_id="x",
+            )
 
 
 class TestNNFAdapter:

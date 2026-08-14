@@ -186,14 +186,25 @@ and Table 26 field maps):
   2322 invalid-message-length response, 2302 MS_ERROR_RESPONSE (182 bytes).
 - **Message download:** 7000 request; 7011 header, 7021 data, 7031 trailer
   records.
+- **Trades (unsolicited):** 2222 trade confirmation, 2212 stop-loss
+  notification, 2282/2286 trade cancel confirm/reject, 2287/2288 trade
+  modify confirm/reject (all 296-byte MS_TRADE_CONFIRM per spec Table 37).
+  Fills arrive on the interactive connection and are dispatched by the
+  adapter's background reader to the same `on_execution` callback the paper
+  gateway uses, so the OMS applies fills, records trades and updates
+  positions unchanged.
 
 The `FakeExchangeServer` keeps deterministic session/order state, assigns
 incrementing NNF order numbers, and validates every modification/cancellation
 against the referenced order (unknown, already-cancelled, and double-cancel
-are rejected with the appropriate transcode). The loopback exercises the wire
-protocol and transport integration only.
+are rejected with the appropriate transcode). With `auto_fill` enabled it
+pushes unsolicited trade confirmations after an order confirmation (full or
+split via `fill_chunks`); `fill()` injects a manual fill. The loopback
+exercises the wire protocol and transport integration only.
 
 **Intentionally unsupported (no live NSE compatibility):** real NSE socket
-connectivity/credentials, the exchange encryption and MD5 hashing, unsolicited
-trade/broadcast packets, real instrument-master token sourcing, trimmed
-structures (20000/20040/20070/20073/20074/20075), and the Redis event bus.
+connectivity/credentials, the exchange encryption and MD5 hashing, the market
+broadcast chapter (BCAST_* packets and compression), the 234-byte
+MS_TRADE_INQ_DATA trade-error structure (2223), real instrument-master token
+sourcing, trimmed structures (20000/20040/20070/20073/20074/20075), and the
+Redis event bus.

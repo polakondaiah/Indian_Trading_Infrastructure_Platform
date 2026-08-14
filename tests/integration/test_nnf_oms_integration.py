@@ -87,6 +87,23 @@ async def nnf_oms():
     await server.close()
 
 
+@pytest.fixture
+async def nnf_oms_fillable():
+    """Like ``nnf_oms`` but wires unsolicited fills into the OMS."""
+
+    server = FakeExchangeServer()
+    await server.start()
+    transport = LoopbackTransport(port=server.bound_port)
+    await transport.connect()
+    adapter = NNFAdapter(transport=transport, password="Neat@FO1")
+    await adapter.connect()
+    oms = build_oms_with(adapter)
+    adapter._on_execution = oms.on_execution
+    yield oms, adapter, server
+    await adapter.disconnect()
+    await server.close()
+
+
 class TestOMSLoopbackNNF:
     async def test_order_lifecycle_over_loopback(self, nnf_oms) -> None:
         oms, adapter, server = nnf_oms
@@ -121,3 +138,68 @@ class TestOMSLoopbackNNF:
         await oms.cancel_order(response.order_id)
         with pytest.raises(Exception):
             await oms.cancel_order(response.order_id)
+
+
+class TestOMSLoopbackFills:
+    async def _await_filled(self, oms, order_id: str, timeout: float = 2.0):
+        import asyncio
+
+        deadline = asyncio.get_event_loop().time() + timeout
+        while asyncio.get_event_loop().time() < deadline:
+            order = oms.get_order(order_id)
+            if order.status == OrderStatus.FILLED:
+                return order
+            await asyncio.sleep(0.01)
+        raise AssertionError(f"order {order_id} never reached FILLED")
+
+    async def test_full_fill_drives_oms_lifecycle(self, nnf_oms_fillable) -> None:
+        oms, adapter, server = nnf_oms_fillable
+        server.auto_fill = True
+        response = await oms.create_order(make_request())
+        assert response.accepted is True
+        await oms.send_order(response.order_id)
+        order = await self._await_filled(oms, response.order_id)
+        assert order.status == OrderStatus.FILLED
+        assert order.filled_quantity == 75
+        assert order.remaining_quantity == 0
+        assert order.average_fill_price == Decimal("120.00")
+        # The fill produced a trade and an execution record.
+        trades = oms.list_trades(order_id=response.order_id)
+        assert len(trades) == 1
+        assert trades[0].quantity == 75
+        assert trades[0].price == Decimal("120.00")
+        assert trades[0].side == Side.BUY
+        assert len(oms.list_executions(order_id=response.order_id)) == 1
+
+    async def test_full_fill_updates_position(self, nnf_oms_fillable) -> None:
+        oms, adapter, server = nnf_oms_fillable
+        server.auto_fill = True
+        response = await oms.create_order(make_request())
+        await oms.send_order(response.order_id)
+        await self._await_filled(oms, response.order_id)
+        position = oms._position_engine.get_position("acct-1", "inst-nifty")
+        assert position is not None
+        assert position.quantity == 75
+
+    async def test_partial_fill_then_fill(self, nnf_oms_fillable) -> None:
+        oms, adapter, server = nnf_oms_fillable
+        server.auto_fill = True
+        server.fill_chunks = [40, 35]
+        response = await oms.create_order(make_request())
+        await oms.send_order(response.order_id)
+        order = await self._await_filled(oms, response.order_id)
+        assert order.status == OrderStatus.FILLED
+        assert order.filled_quantity == 75
+        # Two executions, two trades, both fills recorded.
+        executions = oms.list_executions(order_id=response.order_id)
+        assert [execution.quantity for execution in executions] == [40, 35]
+        assert len(oms.list_trades(order_id=response.order_id)) == 2
+
+    async def test_manual_fill_from_oms(self, nnf_oms_fillable) -> None:
+        oms, adapter, server = nnf_oms_fillable
+        response = await oms.create_order(make_request())
+        await oms.send_order(response.order_id)
+        await server.fill(1, quantity=75, price=12000)
+        order = await self._await_filled(oms, response.order_id)
+        assert order.status == OrderStatus.FILLED
+        assert order.filled_quantity == 75

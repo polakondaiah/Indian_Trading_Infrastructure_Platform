@@ -15,6 +15,7 @@ from trading_platform.gateways.nnf.protocol.codec import (
     decode,
     encode,
     validate_oe_layout,
+    validate_trade_confirm_layout,
 )
 from trading_platform.gateways.nnf.protocol.messages import (
     MESSAGE_HEADER,
@@ -23,6 +24,7 @@ from trading_platform.gateways.nnf.protocol.messages import (
     HeartbeatMessage,
     InvalidMessageLengthResponseMessage,
     MessageDownloadRequest,
+    OnStopNotificationMessage,
     OrderCancellationConfirmationMessage,
     OrderCancellationRejectMessage,
     OrderConfirmationMessage,
@@ -34,6 +36,11 @@ from trading_platform.gateways.nnf.protocol.messages import (
     PriceModificationMessage,
     SignOffMessage,
     SignOffOutMessage,
+    TradeCancellationConfirmationMessage,
+    TradeCancellationRejectMessage,
+    TradeConfirmationMessage,
+    TradeModificationConfirmationMessage,
+    TradeModificationRejectMessage,
 )
 
 
@@ -316,6 +323,7 @@ class TestFixtures:
         assert len(NNF_FIXTURES["signoff_request"]) == 40
         assert len(NNF_FIXTURES["heartbeat"]) == 40
         assert len(NNF_FIXTURES["download_request"]) == 48
+        assert len(NNF_FIXTURES["trade_confirmation"]) == 296
 
     def test_fixture_transcodes(self) -> None:
         assert decode(NNF_FIXTURES["order_confirmation"])[0].transaction_code == 2073
@@ -323,6 +331,7 @@ class TestFixtures:
         assert decode(NNF_FIXTURES["signoff_request"])[0].transaction_code == 2320
         assert decode(NNF_FIXTURES["download_request"])[0].transaction_code == 7000
         assert decode(NNF_FIXTURES["heartbeat"])[0].transaction_code == 23506
+        assert decode(NNF_FIXTURES["trade_confirmation"])[0].transaction_code == 2222
 
 
 class TestPriceConversion:
@@ -344,3 +353,74 @@ class TestPriceConversion:
         raw = encode(message)
         _, decoded = decode(raw)
         assert decoded.price / 100 == Decimal("120.00")
+
+
+class TestTradeConfirmLayout:
+    def test_validate_trade_confirm_layout_passes(self) -> None:
+        validate_trade_confirm_layout()
+
+    def test_encoded_trade_confirmation_is_exactly_296_bytes(self) -> None:
+        raw = encode(
+            TradeConfirmationMessage(
+                header=_header(2222, message_length=296),
+            )
+        )
+        assert len(raw) == 296
+
+    def test_trade_confirmation_fields_use_assigned_ranges(self) -> None:
+        message = TradeConfirmationMessage(
+            header=_header(2222, message_length=296),
+            response_order_number=42,
+            broker_id="BR001",
+            trader_number=7,
+            buy_sell_indicator=1,
+            original_volume=100,
+            remaining_volume=25,
+            price=12000,
+            fill_number=9,
+            fill_quantity=75,
+            fill_price=12000,
+            volume_filled_today=75,
+            activity_type="B",
+            token_no=123456,
+        )
+        raw = encode(message)
+        # ResponseOrderNumber (DOUBLE @40), FillNumber (LONG @96),
+        # FillPrice (LONG @104), ActivityType (CHAR 2 @112).
+        assert raw[40:48] == bytes.fromhex("4045000000000000")
+        assert raw[96:100] == bytes.fromhex("00000009")
+        assert raw[104:108] == bytes.fromhex("00002ee0")
+        assert raw[112:114] == b"B "
+        _, decoded = decode(raw)
+        assert isinstance(decoded, TradeConfirmationMessage)
+        assert decoded.response_order_number == 42
+        assert decoded.fill_number == 9
+        assert decoded.fill_quantity == 75
+        assert decoded.remaining_volume == 25
+        assert decoded.activity_type == "B"
+
+    @pytest.mark.parametrize(
+        ("code", "cls"),
+        [
+            (2212, OnStopNotificationMessage),
+            (2222, TradeConfirmationMessage),
+            (2282, TradeCancellationConfirmationMessage),
+            (2286, TradeCancellationRejectMessage),
+            (2287, TradeModificationConfirmationMessage),
+            (2288, TradeModificationRejectMessage),
+        ],
+    )
+    def test_trade_family_round_trip(self, code: int, cls: type) -> None:
+        message = cls(
+            header=_header(code, message_length=296),
+            response_order_number=42,
+            fill_number=9,
+            fill_quantity=75,
+            fill_price=12000,
+        )
+        raw = encode(message)
+        assert len(raw) == 296
+        header, decoded = decode(raw)
+        assert header.transaction_code == code
+        assert type(decoded) is cls
+        assert decoded.fill_quantity == 75

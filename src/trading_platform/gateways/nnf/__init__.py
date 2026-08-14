@@ -27,11 +27,13 @@ from trading_platform.gateways.nnf.protocol.codec import NNFCodec, decode, encod
 from trading_platform.gateways.nnf.protocol.messages import (
     OrderEntryMessage,
     SignOnMessage,
+    TradeConfirmationMessage,
 )
 
 __all__ = [
     "SignOnMessage",
     "OrderEntryMessage",
+    "TradeConfirmationMessage",
     "NNFCodec",
     "encode",
     "decode",

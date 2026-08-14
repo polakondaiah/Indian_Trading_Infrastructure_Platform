@@ -13,6 +13,12 @@ The server maintains minimal deterministic session and order state:
 - ORDER_CANCEL_IN (2070)     -> ORDER_CANCEL_CONFIRMATION (2075) / REJECT (2072)
 - SIGN_OFF_REQUEST_IN (2320) -> SIGN_OFF_REQUEST_OUT (2321)
 
+With ``auto_fill`` enabled the server pushes unsolicited TRADE_CONFIRMATION
+(2222) frames after an order confirmation, exactly as Chapter 7 of the spec
+describes (fills arrive on the interactive connection). Fills can be split
+into multiple partial fills via ``fill_chunks`` or injected manually via
+``fill()``.
+
 Modification and cancellation validate the referenced exchange order and its
 state rather than blindly confirming based only on the transaction code.
 """
@@ -35,6 +41,7 @@ from trading_platform.gateways.nnf.protocol.messages import (
     OrderModificationRejectMessage,
     SignOffOutMessage,
     SignOnMessage,
+    TradeConfirmationMessage,
 )
 
 codec = NNFCodec()
@@ -72,6 +79,8 @@ class _OrderState:
     remaining: int
     cancelled: bool = False
     client_ref: int = 0
+    fill_number: int = 0
+    filled_volume: int = 0
 
 
 @dataclass
@@ -81,10 +90,18 @@ class FakeExchangeServer:
     host: str = "127.0.0.1"
     port: int = 0
     reject_order_entries: bool = False
+    #: When enabled the exchange pushes unsolicited TRADE_CONFIRMATION (2222)
+    #: frames immediately after an order confirmation.
+    auto_fill: bool = False
+    #: Optional explicit fill sizes for auto-fill (e.g. ``[40, 35]``). When
+    #: empty the whole remaining volume fills in one trade.
+    fill_chunks: list[int] = field(default_factory=list)
     _server: asyncio.Server | None = field(default=None, repr=False)
     _orders: dict[int, _OrderState] = field(default_factory=dict, repr=False)
+    _writers: dict[int, asyncio.StreamWriter] = field(default_factory=dict, repr=False)
     _next_order_number: int = field(default=1, repr=False)
     _connections: int = field(default=0, repr=False)
+    _next_fill_number: int = field(default=1, repr=False)
 
     @property
     def bound_port(self) -> int:
@@ -129,6 +146,9 @@ class FakeExchangeServer:
                 if response is not None:
                     writer.write(codec.encode(response))
                     await writer.drain()
+                    if isinstance(response, OrderConfirmationMessage):
+                        self._writers[int(response.order_number)] = writer
+                    await self._push_auto_fills(header.transaction_code, response, writer)
                 if response is not None and getattr(response, "transaction_code", None) == 2321:
                     break
                 if header.transaction_code == 2300:
@@ -266,6 +286,98 @@ class FakeExchangeServer:
             volume=state.volume,
             total_volume_remaining=state.remaining,
         )
+
+    # ----------------------------------------------------------- fill push
+
+    async def _push_auto_fills(
+        self, transcode: int, response: object, writer: asyncio.StreamWriter
+    ) -> None:
+        """Push unsolicited trade confirmations after an order confirmation."""
+        if not self.auto_fill:
+            return
+        if not isinstance(response, OrderConfirmationMessage):
+            return
+        order_number = int(response.order_number)
+        state = self._orders.get(order_number)
+        if state is None or state.remaining <= 0:
+            return
+        if self.fill_chunks:
+            for chunk in self.fill_chunks:
+                await self._push_fill(state, writer, quantity=chunk)
+                if state.remaining <= 0:
+                    break
+        else:
+            await self._push_fill(state, writer, quantity=state.remaining)
+
+    async def fill(
+        self, order_number: int, *, quantity: int | None = None, price: int | None = None
+    ) -> None:
+        """Inject a manual fill (unsolicited trade confirmation).
+
+        ``quantity`` defaults to the full remaining volume; ``price`` defaults
+        to the current order price. Used by tests to drive partial fills.
+        """
+        state = self._orders.get(order_number)
+        if state is None:
+            raise KeyError(f"unknown order number: {order_number}")
+        if self._writers.get(order_number) is None:
+            raise RuntimeError(f"no writer tracked for order {order_number}")
+        await self._push_fill(
+            state,
+            self._writers[order_number],
+            quantity=state.remaining if quantity is None else quantity,
+            price=price,
+        )
+
+    async def _push_fill(
+        self,
+        state: _OrderState,
+        writer: asyncio.StreamWriter,
+        *,
+        quantity: int,
+        price: int | None = None,
+    ) -> None:
+        if quantity <= 0 or state.remaining <= 0:
+            return
+        fill_qty = min(quantity, state.remaining)
+        fill_price = state.price if price is None else price
+        state.remaining -= fill_qty
+        state.filled_volume += fill_qty
+        state.fill_number += 1
+        message = TradeConfirmationMessage(
+            header=MESSAGE_HEADER(
+                transaction_code=2222,
+                message_length=296,
+                trader_id=0,
+            ),
+            response_order_number=state.order_number,
+            broker_id="BR001",
+            trader_number=0,
+            account_number="",
+            buy_sell_indicator=1,
+            original_volume=state.volume,
+            disclosed_volume=state.volume,
+            remaining_volume=state.remaining,
+            disclosed_volume_remaining=state.remaining,
+            price=state.price,
+            good_till_date=0,
+            fill_number=self._next_fill_number,
+            fill_quantity=fill_qty,
+            fill_price=fill_price,
+            volume_filled_today=state.filled_volume,
+            activity_type="B",
+            activity_time=0,
+            counter_trader_order_number=state.order_number,
+            counter_broker_id="BR001",
+            token_no=state.token_no,
+            symbol="",
+            open_close="O",
+            book_type="N",
+            last_activity_reference=0,
+        )
+        self._next_fill_number += 1
+        writer.write(codec.encode(message))
+        await writer.drain()
 
     # ------------------------------------------------------------ inspection
 

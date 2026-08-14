@@ -7,14 +7,17 @@ fields are invented.
 from __future__ import annotations
 
 from trading_platform.domain.enums import OrderType, Side
-from trading_platform.domain.models import OrderRequest
+from trading_platform.domain.models import Execution, OrderRequest
 from trading_platform.gateways.nnf.protocol.messages import (
+    BUY_SELL_INDICATOR,
     MESSAGE_HEADER,
     MODIFIED_CANCELLED_BY,
     ORDER_TYPES,
     OrderCancellationMessage,
     OrderEntryMessage,
     OrderModificationMessage,
+    TradeConfirmationMessage,
+    paise_to_price,
 )
 
 #: Supported NNF order types per the specification (subset modelled).
@@ -138,4 +141,31 @@ def map_order_cancellation(
         modified_cancelled_by=modified_cancelled_by,
         last_activity_reference=last_activity_reference,
         **_entry_fields(request),
+    )
+
+
+def map_trade_confirmation(
+    message: TradeConfirmationMessage,
+    *,
+    order_id: str,
+    exchange_order_id: str,
+    execution_id: str,
+) -> Execution:
+    """Map an unsolicited trade confirmation to a domain Execution.
+
+    ``FillNumber`` becomes the execution id suffix, ``FillQuantity`` the
+    executed volume and ``FillPrice`` (paise) the execution price. The
+    buy/sell indicator is translated per the specification.
+    """
+    indicator = message.buy_sell_indicator
+    if indicator not in BUY_SELL_INDICATOR:
+        raise ValueError(f"unsupported NNF buy/sell indicator: {indicator}")
+    side = Side.BUY if BUY_SELL_INDICATOR[indicator] == "BUY" else Side.SELL
+    return Execution(
+        execution_id=execution_id,
+        order_id=order_id,
+        exchange_order_id=exchange_order_id,
+        side=side,
+        quantity=message.fill_quantity,
+        price=paise_to_price(message.fill_price),
     )

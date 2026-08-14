@@ -21,6 +21,7 @@ from trading_platform.gateways.nnf.protocol.messages import (
     PriceModificationMessage,
     SignOffMessage,
     SignOnMessage,
+    TradeConfirmationMessage,
 )
 
 #: Label clarifying the provenance of these fixtures.
@@ -195,6 +196,36 @@ def build_download_request() -> MessageDownloadRequest:
     )
 
 
+def build_trade_confirmation() -> TradeConfirmationMessage:
+    """A synthetic unsolicited trade confirmation per TRADE_CONFIRMATION (2222).
+
+    Matches the ``order_confirmation`` fixture: order 1 buys 100 NIFTY at
+    120.00 INR; 75 units trade at 120.00, leaving 25 remaining.
+    """
+    return TradeConfirmationMessage(
+        header=MESSAGE_HEADER(
+            transaction_code=2222,
+            alpha_char="NI",
+            message_length=296,
+        ),
+        response_order_number=1,
+        broker_id="BR001",
+        trader_number=0,
+        buy_sell_indicator=1,  # BUY
+        original_volume=100,
+        disclosed_volume=100,
+        remaining_volume=25,
+        disclosed_volume_remaining=25,
+        price=12000,
+        fill_number=1,
+        fill_quantity=75,
+        fill_price=12000,
+        volume_filled_today=75,
+        activity_type="B",
+        token_no=123456,
+    )
+
+
 #: Canonical encoded fixtures keyed by a descriptive name.
 NNF_FIXTURES: dict[str, bytes] = {
     "signon_request": encode(build_signon_request()),
@@ -208,4 +239,5 @@ NNF_FIXTURES: dict[str, bytes] = {
     "signoff_request": encode(build_signoff_request()),
     "heartbeat": encode(build_heartbeat()),
     "download_request": encode(build_download_request()),
+    "trade_confirmation": encode(build_trade_confirmation()),
 }

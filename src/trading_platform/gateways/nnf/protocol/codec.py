@@ -33,6 +33,7 @@ from trading_platform.gateways.nnf.protocol.messages import (
     SignOffMessage,
     SignOffOutMessage,
     SignOnMessage,
+    TradeConfirmationMessage,
 )
 
 
@@ -294,6 +295,128 @@ def decode_order_entry(
 
 
 # ---------------------------------------------------------------------------
+# MS_TRADE_CONFIRM encoding (spec Table 37, 296 bytes, transcode 2222)
+# ---------------------------------------------------------------------------
+
+#: (model attr, struct fmt, byte size, wire offset) transcribed from Table 37.
+_TRADE_CONFIRM_FIELDS = [
+    _Field("response_order_number", ">d", 8, 40),
+    _Field("broker_id", "5s", 5, 48),
+    # Reserved CHAR 1 at 53.
+    _Field("trader_number", ">i", 4, 54),
+    _Field("account_number", "10s", 10, 58),
+    _Field("buy_sell_indicator", ">h", 2, 68),
+    _Field("original_volume", ">i", 4, 70),
+    _Field("disclosed_volume", ">i", 4, 74),
+    _Field("remaining_volume", ">i", 4, 78),
+    _Field("disclosed_volume_remaining", ">i", 4, 82),
+    _Field("price", ">i", 4, 86),
+    # ST_ORDER_FLAGS (2 bytes at 90) is a bit structure; left reserved.
+    _Field("good_till_date", ">i", 4, 92),
+    _Field("fill_number", ">i", 4, 96),
+    _Field("fill_quantity", ">i", 4, 100),
+    _Field("fill_price", ">i", 4, 104),
+    _Field("volume_filled_today", ">i", 4, 108),
+    _Field("activity_type", "2s", 2, 112),
+    _Field("activity_time", ">i", 4, 114),
+    _Field("counter_trader_order_number", ">d", 8, 118),
+    _Field("counter_broker_id", "5s", 5, 126),
+    _Field("token_no", ">i", 4, 132),
+    # CONTRACT_DESC (Table 27) begins at offset 136.
+    _Field("instrument_name", "6s", 6, 136),
+    _Field("symbol", "10s", 10, 142),
+    _Field("expiry_date", ">i", 4, 152),
+    _Field("strike_price", ">i", 4, 156),
+    _Field("option_type", "2s", 2, 160),
+    _Field("ca_level", ">h", 2, 162),
+    _Field("open_close", "s", 1, 164),
+    _Field("old_open_close", "s", 1, 165),
+    _Field("book_type", "s", 1, 166),
+    # Reserved LONG 4 at 168.
+    _Field("old_account_number", "10s", 10, 172),
+    _Field("participant", "12s", 12, 182),
+    _Field("old_participant", "12s", 12, 194),
+    # ADDITIONAL_ORDER_FLAGS (1 byte at 206) + reserved/filler 207..209.
+    _Field("pan", "10s", 10, 210),
+    _Field("old_pan", "10s", 10, 220),
+    _Field("algo_id", ">i", 4, 230),
+    # Reserved SHORT 2 at 234.
+    _Field("last_activity_reference", ">q", 8, 236),
+    # Reserved CHAR 52 at 244 completes the 296-byte packet.
+]
+
+#: Byte ranges that must remain untouched (reserved / bit-structures / filler).
+_TRADE_CONFIRM_RESERVED_RANGES = [
+    (53, 1),    # Reserved CHAR
+    (90, 2),    # ST_ORDER_FLAGS bit structure
+    (168, 4),   # Reserved LONG
+    (206, 4),   # ADDITIONAL_ORDER_FLAGS + Reserved CHAR + ReservedFiller2
+    (234, 2),   # Reserved SHORT
+    (244, 52),  # Reserved CHAR
+]
+
+
+def validate_trade_confirm_layout() -> None:
+    """Assert MS_TRADE_CONFIRM invariants (spec Table 37).
+
+    - The packet is exactly 296 bytes.
+    - Defined fields occupy only their assigned byte ranges.
+    - Reserved/filler regions are disjoint from every defined field.
+    """
+    total = 296
+    occupied: list[tuple[int, int]] = []
+    for field in _TRADE_CONFIRM_FIELDS:
+        assert field.offset >= _HEADER_SIZE, f"{field.name} overlaps header"
+        assert field.offset + field.size <= total, (
+            f"{field.name} exceeds {total} bytes"
+        )
+        occupied.append((field.offset, field.offset + field.size))
+
+    occupied.sort()
+    for (_, prev_end), (start, _end) in zip(occupied, occupied[1:], strict=False):
+        assert start >= prev_end, f"fields overlap at offset {start}"
+
+    for start, size in _TRADE_CONFIRM_RESERVED_RANGES:
+        reserved_end = start + size
+        assert reserved_end <= total, "reserved range exceeds packet"
+        for field_start, field_end in occupied:
+            assert field_end <= start or field_start >= reserved_end, (
+                f"defined field overlaps reserved range at {start}"
+            )
+
+
+def encode_trade_confirmation(message: TradeConfirmationMessage) -> bytes:
+    buffer = bytearray(b"\x00" * message.packet_length)
+    buffer[:_HEADER_SIZE] = encode_header(message.build_header())
+    for field in _TRADE_CONFIRM_FIELDS:
+        value = getattr(message, field.name)
+        packed = (
+            _pad_ascii(value, field.size)
+            if isinstance(value, str)
+            else struct.pack(field.fmt, value)
+        )
+        buffer[field.offset : field.offset + field.size] = packed
+    return bytes(buffer)
+
+
+def decode_trade_confirmation(
+    raw: bytes,
+    header: MESSAGE_HEADER,
+    model: type[TradeConfirmationMessage] = TradeConfirmationMessage,
+) -> TradeConfirmationMessage:
+    if len(raw) < 296:
+        raise ValueError(f"trade confirmation packet too short: {len(raw)}")
+    kwargs: dict[str, Any] = {"header": header}
+    for field in _TRADE_CONFIRM_FIELDS:
+        chunk = raw[field.offset : field.offset + field.size]
+        if _is_string_field(model, field.name):
+            kwargs[field.name] = _unpad_ascii(chunk)
+        else:
+            kwargs[field.name] = struct.unpack(field.fmt, chunk)[0]
+    return model(**kwargs)
+
+
+# ---------------------------------------------------------------------------
 # PRICE_MOD encoding (spec Table 30, 106 bytes)
 # ---------------------------------------------------------------------------
 
@@ -489,6 +612,8 @@ class NNFCodec:
             return encode_signon(message)
         if isinstance(message, OrderEntryMessage):
             return encode_order_entry(message)
+        if isinstance(message, TradeConfirmationMessage):
+            return encode_trade_confirmation(message)
         if isinstance(message, PriceModificationMessage):
             return encode_price_mod(message)
         if isinstance(message, ErrorResponseMessage):
@@ -510,6 +635,8 @@ class NNFCodec:
             )
         if issubclass(model, OrderEntryMessage):
             return header, decode_order_entry(raw, header, model)
+        if issubclass(model, TradeConfirmationMessage):
+            return header, decode_trade_confirmation(raw, header, model)
         if model is SignOnMessage:
             return header, decode_signon(raw, header)
         if model is PriceModificationMessage:

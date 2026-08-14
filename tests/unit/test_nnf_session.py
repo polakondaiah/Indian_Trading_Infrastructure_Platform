@@ -6,6 +6,7 @@ modification/cancellation against its own order state; the adapter completes
 the sign-on handshake and awaits confirmations.
 """
 
+import asyncio
 from decimal import Decimal
 
 import pytest
@@ -234,6 +235,103 @@ class TestAdapterLoopback:
         second = await adapter.submit_order(make_request(client_order_id="co-2"))
         assert first == "NNF-0000000001"
         assert second == "NNF-0000000002"
+        await adapter.disconnect()
+
+
+class TestAdapterFills:
+    @staticmethod
+    def _collector(fills: list):
+        async def collect(execution) -> None:
+            fills.append(execution)
+
+        return collect
+
+    async def test_auto_fill_full_delivered_to_on_execution(self, exchange) -> None:
+        exchange.auto_fill = True
+        fills: list = []
+        transport = LoopbackTransport(port=exchange.bound_port)
+        await transport.connect()
+        adapter = NNFAdapter(
+            transport=transport,
+            password="x",
+            on_execution=self._collector(fills),
+        )
+        await adapter.connect()
+        await adapter.submit_order(make_request())
+        await asyncio.sleep(0.05)
+        assert len(fills) == 1
+        execution = fills[0]
+        assert execution.order_id == "co-1"
+        assert execution.exchange_order_id == "NNF-0000000001"
+        assert execution.quantity == 75
+        assert execution.price == Decimal("120.00")
+        assert execution.side == Side.BUY
+        assert exchange.order_state(1).remaining == 0
+        await adapter.disconnect()
+
+    async def test_auto_fill_partial_split_into_two(self, exchange) -> None:
+        exchange.auto_fill = True
+        exchange.fill_chunks = [40, 35]
+        fills: list = []
+        transport = LoopbackTransport(port=exchange.bound_port)
+        await transport.connect()
+        adapter = NNFAdapter(
+            transport=transport,
+            password="x",
+            on_execution=self._collector(fills),
+        )
+        await adapter.connect()
+        await adapter.submit_order(make_request())
+        await asyncio.sleep(0.05)
+        assert len(fills) == 2
+        assert [fill.quantity for fill in fills] == [40, 35]
+        assert exchange.order_state(1).remaining == 0
+        await adapter.disconnect()
+
+    async def test_manual_fill_injection(self, exchange) -> None:
+        transport = LoopbackTransport(port=exchange.bound_port)
+        await transport.connect()
+        adapter = NNFAdapter(transport=transport, password="x")
+        await adapter.connect()
+        await adapter.submit_order(make_request())
+        await exchange.fill(1, quantity=30, price=12100)
+        state = exchange.order_state(1)
+        assert state.remaining == 45
+        assert state.filled_volume == 30
+        assert state.fill_number == 1
+        await adapter.disconnect()
+
+    async def test_manual_fill_drives_on_execution(self, exchange) -> None:
+        fills: list = []
+        transport = LoopbackTransport(port=exchange.bound_port)
+        await transport.connect()
+        adapter = NNFAdapter(
+            transport=transport,
+            password="x",
+            on_execution=self._collector(fills),
+        )
+        await adapter.connect()
+        await adapter.submit_order(make_request())
+        await exchange.fill(1, quantity=75, price=12000)
+        await asyncio.sleep(0.05)
+        assert len(fills) == 1
+        assert fills[0].quantity == 75
+        assert fills[0].price == Decimal("120.00")
+        await adapter.disconnect()
+
+    async def test_fill_does_not_steal_pending_cancel_response(self, exchange) -> None:
+        """A fill arriving while a cancel response is pending must not be
+        mis-routed to the cancel call (pump dispatches it separately)."""
+        exchange.auto_fill = True
+        transport = LoopbackTransport(port=exchange.bound_port)
+        await transport.connect()
+        adapter = NNFAdapter(transport=transport, password="x")
+        await adapter.connect()
+        await adapter.submit_order(make_request())
+        # Cancel immediately; the auto-fill lands around the same time. The
+        # cancel still completes against its own confirmation/reject response.
+        await adapter.cancel_order("co-1")
+        assert exchange.order_state(1).cancelled is True
         await adapter.disconnect()
 
 
