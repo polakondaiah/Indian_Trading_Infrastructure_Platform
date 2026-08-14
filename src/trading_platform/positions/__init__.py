@@ -12,6 +12,7 @@ The engine is independent of the Trading UI and of any gateway.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from decimal import Decimal
 from typing import Protocol
 
@@ -46,8 +47,17 @@ class InMemoryPositionStore:
 class PositionEngine:
     """Maintains positions by applying trades sequentially."""
 
-    def __init__(self, store: PositionStore) -> None:
+    def __init__(
+        self,
+        store: PositionStore,
+        on_update: Callable[[Position], None] | None = None,
+    ) -> None:
         self._store = store
+        self._on_update = on_update
+
+    def _notify(self, position: Position) -> None:
+        if self._on_update is not None:
+            self._on_update(position)
 
     def apply_trade(self, trade: Trade) -> Position:
         position = self._store.get(trade.account_id, trade.instrument_id)
@@ -61,6 +71,7 @@ class PositionEngine:
 
         position = self._apply(trade, position)
         self._store.put(position)
+        self._notify(position)
         return position
 
     def _apply(self, trade: Trade, position: Position) -> Position:
@@ -125,6 +136,7 @@ class PositionEngine:
             }
         )
         self._store.put(position)
+        self._notify(position)
         return position
 
     def get_position(self, account_id: str, instrument_id: str) -> Position | None:

@@ -24,6 +24,17 @@ def make_session_factory(engine: Engine) -> sessionmaker[Session]:
     return sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
 
 
+def init_db(engine: Engine) -> None:
+    """Create tables and seed minimal deterministic development data."""
+    from trading_platform.infrastructure.database.models import Base as ModelsBase
+    from trading_platform.infrastructure.database.seed import seed_development_data
+
+    ModelsBase.metadata.create_all(engine)
+    session_factory = make_session_factory(engine)
+    with session_scope(session_factory) as session:
+        seed_development_data(session)
+
+
 @contextmanager
 def session_scope(session_factory: sessionmaker[Session]) -> Iterator[Session]:
     """Provide a transactional session; commits on success, rolls back on error."""

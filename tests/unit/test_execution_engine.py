@@ -136,3 +136,70 @@ class TestExecutionEngine:
         engine = ExecutionEngine(oms, TWAPExecution())
         with pytest.raises(Exception):
             engine.get_execution("nope")
+
+
+class TestExecutionEngineMarketData:
+    async def test_pov_uses_observed_volume_from_provider(self) -> None:
+        from trading_platform.execution.algorithms import ParticipationExecution
+        from trading_platform.market_data import SimulatedMarketDataProvider
+
+        oms, _ = build_oms()
+        provider = SimulatedMarketDataProvider(
+            instruments=[make_instrument()], seed=1, reference_price=Decimal("100")
+        )
+        provider.simulate_step()
+        volume = await provider.get_volume(make_instrument())
+        assert volume > 0
+
+        algo = ParticipationExecution(participation_rate=Decimal("1"))
+        engine = ExecutionEngine(oms, algo, market_data=provider)
+        state = await engine.start(
+            make_request(
+                ExecutionAlgorithmType.POV,
+                participation_rate=Decimal("1"),
+                target_quantity=100,
+            )
+        )
+        assert state.status == ExecutionState.COMPLETED
+        # Rate 1.0 => child sized to the observed volume.
+        assert state.executed_quantity == volume
+
+    async def test_pov_without_market_data_falls_back_to_target(self) -> None:
+        from trading_platform.execution.algorithms import ParticipationExecution
+
+        oms, _ = build_oms()
+        algo = ParticipationExecution(participation_rate=Decimal("1"))
+        engine = ExecutionEngine(oms, algo, market_data=None)
+        state = await engine.start(
+            make_request(
+                ExecutionAlgorithmType.POV,
+                participation_rate=Decimal("1"),
+                target_quantity=100,
+            )
+        )
+        assert state.status == ExecutionState.COMPLETED
+        assert state.executed_quantity == 100
+
+    async def test_pov_slices_scaled_to_observed_volume(self) -> None:
+        from trading_platform.execution.algorithms import ParticipationExecution
+
+        oms, _ = build_oms()
+        # Simulate a provider that reports 200 lots of volume.
+        class FakeVolumeProvider:
+            async def get_volume(self, instrument) -> int:
+                return 200
+
+        algo = ParticipationExecution(participation_rate=Decimal("0.5"))
+        engine = ExecutionEngine(oms, algo, market_data=FakeVolumeProvider())  # type: ignore[arg-type]
+        state = await engine.start(
+            make_request(
+                ExecutionAlgorithmType.POV,
+                participation_rate=Decimal("0.5"),
+                target_quantity=1000,
+            )
+        )
+        assert state.status == ExecutionState.COMPLETED
+        orders = oms.list_orders()
+        assert len(orders) == 1
+        # 50% of 200 = 100, so the single slice is sized 100.
+        assert orders[0].quantity == 100

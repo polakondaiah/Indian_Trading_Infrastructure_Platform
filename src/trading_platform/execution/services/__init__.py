@@ -22,7 +22,8 @@ from trading_platform.domain.models import (
     Order,
     OrderRequest,
 )
-from trading_platform.execution.algorithms import ExecutionAlgorithm
+from trading_platform.execution.algorithms import ExecutionAlgorithm, ParticipationExecution
+from trading_platform.market_data import MarketDataProvider
 from trading_platform.oms.services import OMS
 
 
@@ -40,15 +41,18 @@ class ExecutionEngine:
         *,
         on_state_change: Callable[[ExecutionStateModel], None] | None = None,
         slice_interval_seconds: float = 0.0,
+        market_data: MarketDataProvider | None = None,
     ) -> None:
         self._oms = oms
         self._algorithm = algorithm
         self._on_state_change = on_state_change
         self._slice_interval = slice_interval_seconds
+        self._market_data = market_data
         self._executions: dict[str, ExecutionStateModel] = {}
 
     async def start(self, request: ExecutionRequest) -> ExecutionStateModel:
-        plan = self._algorithm.plan(request)
+        algorithm = await self._prepare_algorithm(request)
+        plan = algorithm.plan(request)
         state = ExecutionStateModel(
             execution_id=request.execution_id,
             target_quantity=request.target_quantity,
@@ -74,6 +78,20 @@ class ExecutionEngine:
         self._executions[state.execution_id] = state
         self._notify(state)
         return state
+
+    async def _prepare_algorithm(self, request: ExecutionRequest) -> ExecutionAlgorithm:
+        """Inject observed volume into a POV algorithm when available."""
+        if not isinstance(self._algorithm, ParticipationExecution):
+            return self._algorithm
+        if self._market_data is None:
+            return self._algorithm
+        volume = await self._market_data.get_volume(request.instrument)
+        if volume > 0:
+            return ParticipationExecution(
+                participation_rate=request.participation_rate,
+                observed_volume=volume,
+            )
+        return self._algorithm
 
     async def _dispatch_slices(
         self,

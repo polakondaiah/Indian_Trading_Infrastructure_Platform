@@ -35,6 +35,11 @@ _TOPIC_EVENTS: dict[str, set[str]] = {
     },
     "positions": {"PositionUpdated"},
     "executions": {"OrderPartiallyFilled", "OrderFilled"},
+    "market-data": {
+        "QuoteUpdated",
+        "MarketTradeReceived",
+        "MarketSnapshotUpdated",
+    },
 }
 
 
@@ -49,14 +54,26 @@ class ClientConnection:
         await self._websocket.send_text(json.dumps(message))
 
     def enqueue(self, event: DomainEvent) -> None:
-        self._queue.put_nowait(
-            {
-                "event_type": event.event_type,
-                "order_id": getattr(event, "order_id", None),
-                "occurred_at": event.occurred_at.isoformat(),
-                "payload": event.payload,
-            }
-        )
+        message: dict = {
+            "event_type": event.event_type,
+            "order_id": getattr(event, "order_id", None),
+            "occurred_at": event.occurred_at.isoformat(),
+            "payload": event.payload,
+        }
+        for field in (
+            "symbol",
+            "bid_price",
+            "ask_price",
+            "bid_quantity",
+            "ask_quantity",
+            "price",
+            "quantity",
+            "volume",
+            "last_price",
+        ):
+            if hasattr(event, field):
+                message[field] = getattr(event, field)
+        self._queue.put_nowait(message)
 
     async def pump(self) -> None:
         while True:
@@ -97,9 +114,16 @@ async def ws_topic(websocket: WebSocket, topic: str) -> None:
 
 
 async def start_broadcast() -> None:
-    """Subscribe the WebSocket broadcaster to the event bus."""
+    """Subscribe the WebSocket broadcaster to domain event sources.
+
+    The OMS publishes order/position/execution events. When a market data
+    provider is wired into the context, its events are forwarded too.
+    """
     ctx = get_context()
     ctx.oms.subscribe_events(_forward)
+    provider = ctx.extra.get("market_data")
+    if provider is not None:
+        await provider.subscribe(_forward)
 
 
 def topic_events() -> dict[str, set[str]]:

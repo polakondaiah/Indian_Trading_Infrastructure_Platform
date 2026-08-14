@@ -103,3 +103,37 @@ class TestStore:
         engine.apply_trade(make_trade(side=Side.BUY, quantity=10, price="100"))
         engine.apply_trade(make_trade(side=Side.BUY, quantity=10, price="100"))
         assert len(store.all()) == 1
+
+
+class TestOnUpdateCallback:
+    def test_apply_trade_notifies_subscriber(self) -> None:
+        positions = []
+        store = InMemoryPositionStore()
+        engine = PositionEngine(store, on_update=positions.append)
+        engine.apply_trade(make_trade(side=Side.BUY, quantity=10, price="100"))
+        assert len(positions) == 1
+        assert positions[0].quantity == 10
+
+    def test_mark_to_market_notifies_subscriber(self) -> None:
+        positions = []
+        store = InMemoryPositionStore()
+        engine = PositionEngine(store, on_update=positions.append)
+        engine.apply_trade(make_trade(side=Side.BUY, quantity=100, price="100"))
+        positions.clear()
+        engine.update_market_price("acct-1", "inst-1", Decimal("105"))
+        assert len(positions) == 1
+        assert positions[0].last_price == Decimal("105")
+        assert positions[0].unrealized_pnl == Decimal("500")
+
+    def test_update_market_price_missing_position_no_notify(self) -> None:
+        positions = []
+        store = InMemoryPositionStore()
+        engine = PositionEngine(store, on_update=positions.append)
+        assert engine.update_market_price("acct-1", "nope", Decimal("1")) is None
+        assert positions == []
+
+    def test_no_callback_is_safe(self) -> None:
+        store = InMemoryPositionStore()
+        engine = PositionEngine(store)
+        engine.apply_trade(make_trade(side=Side.BUY, quantity=10, price="100"))
+        assert engine.get_position("acct-1", "inst-1") is not None

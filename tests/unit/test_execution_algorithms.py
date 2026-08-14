@@ -113,6 +113,69 @@ class TestParticipation:
         assert plan.slices[0].quantity == 500
 
 
+class TestParticipationObservedVolume:
+    def test_observed_volume_scales_target(self) -> None:
+        plan = ParticipationExecution(
+            participation_rate=Decimal("0.2"), observed_volume=1000
+        ).plan(
+            make_request(
+                ExecutionAlgorithmType.POV,
+                participation_rate=Decimal("0.2"),
+                target_quantity=500,
+            )
+        )
+        # 20% of 1000 = 200, capped by target.
+        assert plan.slices[0].quantity == 200
+
+    def test_observed_volume_capped_by_target(self) -> None:
+        plan = ParticipationExecution(
+            participation_rate=Decimal("0.5"), observed_volume=10000
+        ).plan(
+            make_request(
+                ExecutionAlgorithmType.POV,
+                participation_rate=Decimal("0.5"),
+                target_quantity=100,
+            )
+        )
+        assert plan.slices[0].quantity == 100
+
+    def test_observed_volume_rounds_down_to_at_least_one(self) -> None:
+        plan = ParticipationExecution(
+            participation_rate=Decimal("0.01"), observed_volume=50
+        ).plan(
+            make_request(
+                ExecutionAlgorithmType.POV,
+                participation_rate=Decimal("0.01"),
+                target_quantity=500,
+            )
+        )
+        assert plan.slices[0].quantity >= 1
+
+    def test_zero_volume_falls_back_to_full_target(self) -> None:
+        plan = ParticipationExecution(
+            participation_rate=Decimal("0.2"), observed_volume=0
+        ).plan(
+            make_request(
+                ExecutionAlgorithmType.POV,
+                participation_rate=Decimal("0.2"),
+                target_quantity=500,
+            )
+        )
+        assert plan.slices[0].quantity == 500
+
+    def test_none_volume_falls_back_to_full_target(self) -> None:
+        plan = ParticipationExecution(
+            participation_rate=Decimal("0.2"), observed_volume=None
+        ).plan(
+            make_request(
+                ExecutionAlgorithmType.POV,
+                participation_rate=Decimal("0.2"),
+                target_quantity=500,
+            )
+        )
+        assert plan.slices[0].quantity == 500
+
+
 class TestBuildAlgorithm:
     def test_build_immediate(self) -> None:
         assert isinstance(

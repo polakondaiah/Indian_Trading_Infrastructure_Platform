@@ -267,3 +267,56 @@ class ExecutionStateModel(BaseModel):
     start_time: datetime = Field(default_factory=utc_now)
     end_time: datetime | None = None
     status: ExecutionState = ExecutionState.CREATED
+
+
+class Quote(BaseModel):
+    """Best bid/ask for an instrument at a point in time."""
+
+    instrument_id: str
+    symbol: str
+    exchange: Exchange
+    bid_price: Decimal | None = None
+    bid_quantity: int = 0
+    ask_price: Decimal | None = None
+    ask_quantity: int = 0
+    timestamp: datetime = Field(default_factory=utc_now)
+
+
+class MarketTrade(BaseModel):
+    """A single trade observed on the market."""
+
+    instrument_id: str
+    symbol: str
+    exchange: Exchange
+    price: Decimal
+    quantity: int
+    timestamp: datetime = Field(default_factory=utc_now)
+
+
+class OHLCVBar(BaseModel):
+    """Aggregated open/high/low/close/volume for a time bucket."""
+
+    instrument_id: str
+    symbol: str
+    exchange: Exchange
+    open: Decimal
+    high: Decimal
+    low: Decimal
+    close: Decimal
+    volume: int = 0
+    bucket_start: datetime = Field(default_factory=utc_now)
+
+
+class MarketSnapshot(BaseModel):
+    """Latest observed market state for an instrument."""
+
+    instrument_id: str
+    symbol: str
+    exchange: Exchange
+    last_price: Decimal | None = None
+    bid_price: Decimal | None = None
+    bid_quantity: int = 0
+    ask_price: Decimal | None = None
+    ask_quantity: int = 0
+    volume: int = 0
+    timestamp: datetime = Field(default_factory=utc_now)

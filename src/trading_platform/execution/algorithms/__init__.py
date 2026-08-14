@@ -71,13 +71,20 @@ class TWAPExecution(ExecutionAlgorithm):
 class ParticipationExecution(ExecutionAlgorithm):
     """Participation of order (POV): scales target by observed volume.
 
-    Without a live market feed the planned size is simply the requested
-    quantity scaled to the provided participation rate; the running planner
-    re-fetches volume via ``MarketDataProvider`` at runtime.
+    ``observed_volume`` is the market volume observed since the execution
+    started (supplied by the execution engine from a market data provider).
+    When available, the planned size is the participation rate of the observed
+    volume, capped by the remaining target. When volume is unavailable the
+    planned size falls back to the requested target (single slice).
     """
 
-    def __init__(self, participation_rate: Decimal | None = None) -> None:
+    def __init__(
+        self,
+        participation_rate: Decimal | None = None,
+        observed_volume: int | None = None,
+    ) -> None:
         self._participation_rate = participation_rate
+        self._observed_volume = observed_volume
 
     def plan(self, request: ExecutionRequest) -> ExecutionPlan:
         rate = request.participation_rate or self._participation_rate
@@ -85,20 +92,29 @@ class ParticipationExecution(ExecutionAlgorithm):
             raise PlanningError("participation_rate is required")
         if not Decimal("0") < rate <= Decimal("1"):
             raise PlanningError("participation_rate must be in (0, 1]")
-        # Without a volume source we slice the target across a single slice;
-        # a live planner can subdivide using observed volume.
+
+        planned = self._planned_quantity(request.target_quantity, rate)
         return ExecutionPlan(
             execution_id=request.execution_id,
             slices=[
                 ExecutionSlice(
                     execution_id=request.execution_id,
                     sequence=1,
-                    quantity=request.target_quantity,
+                    quantity=planned,
                     order_type=request.order_type,
                     price=request.limit_price,
                 )
             ],
         )
+
+    def _planned_quantity(self, target_quantity: int, rate: Decimal) -> int:
+        """Size the child order from observed volume, falling back to target."""
+        volume = self._observed_volume
+        if volume is not None and volume > 0:
+            planned = int(Decimal(volume) * rate)
+            return min(max(planned, 1), target_quantity)
+        # No volume source: submit the full target as a single slice.
+        return target_quantity
 
 
 def build_algorithm(

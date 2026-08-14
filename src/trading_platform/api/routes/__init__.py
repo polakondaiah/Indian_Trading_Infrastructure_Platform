@@ -9,11 +9,13 @@ from fastapi import APIRouter, Depends, HTTPException
 from trading_platform.api.context import AppContext, get_context
 from trading_platform.domain.models import (
     ExecutionRequest,
+    Instrument,
     Order,
     OrderRequest,
     Position,
     Trade,
 )
+from trading_platform.market_data import MarketDataProvider
 from trading_platform.oms.services import (
     OrderInWrongStateError,
     OrderNotFoundError,
@@ -123,6 +125,71 @@ async def get_execution(execution_id: str, ctx: ContextDep) -> dict:
         "remaining_quantity": state.remaining_quantity,
         "target_quantity": state.target_quantity,
     }
+
+
+# ------------------------------------------------------------- market data
+
+
+def _market_instrument(symbol: str) -> Instrument:
+    """Resolve a symbol to the platform instrument configured for market data."""
+    from trading_platform.application.market_service import MARKET_INSTRUMENTS
+
+    for instrument in MARKET_INSTRUMENTS:
+        if instrument.symbol == symbol:
+            return instrument
+    raise HTTPException(status_code=404, detail=f"no market data for symbol {symbol}")
+
+
+def _market_provider(ctx: ContextDep) -> MarketDataProvider:
+    provider = ctx.extra.get("market_data")
+    if provider is None:
+        raise HTTPException(status_code=503, detail="market data provider is not running")
+    return provider
+
+
+@router.get("/market-data/{symbol}/snapshot")
+async def market_snapshot(symbol: str, ctx: ContextDep) -> dict:
+    instrument = _market_instrument(symbol)
+    snapshot = await _market_provider(ctx).get_snapshot(instrument)
+    if snapshot is None:
+        raise HTTPException(status_code=404, detail=f"no snapshot for {symbol}")
+    return {
+        "instrument_id": snapshot.instrument_id,
+        "symbol": snapshot.symbol,
+        "exchange": snapshot.exchange.value,
+        "last_price": str(snapshot.last_price) if snapshot.last_price else None,
+        "bid_price": str(snapshot.bid_price) if snapshot.bid_price else None,
+        "bid_quantity": snapshot.bid_quantity,
+        "ask_price": str(snapshot.ask_price) if snapshot.ask_price else None,
+        "ask_quantity": snapshot.ask_quantity,
+        "volume": snapshot.volume,
+        "timestamp": snapshot.timestamp.isoformat(),
+    }
+
+
+@router.get("/market-data/{symbol}/quote")
+async def market_quote(symbol: str, ctx: ContextDep) -> dict:
+    instrument = _market_instrument(symbol)
+    quote = await _market_provider(ctx).get_quote(instrument)
+    if quote is None:
+        raise HTTPException(status_code=404, detail=f"no quote for {symbol}")
+    return {
+        "instrument_id": quote.instrument_id,
+        "symbol": quote.symbol,
+        "exchange": quote.exchange.value,
+        "bid_price": str(quote.bid_price) if quote.bid_price else None,
+        "bid_quantity": quote.bid_quantity,
+        "ask_price": str(quote.ask_price) if quote.ask_price else None,
+        "ask_quantity": quote.ask_quantity,
+        "timestamp": quote.timestamp.isoformat(),
+    }
+
+
+@router.get("/market-data/{symbol}/last-price")
+async def market_last_price(symbol: str, ctx: ContextDep) -> dict:
+    instrument = _market_instrument(symbol)
+    price = await _market_provider(ctx).get_last_price(instrument)
+    return {"symbol": symbol, "last_price": str(price)}
 
 
 def _serialize_order(order: Order) -> dict:

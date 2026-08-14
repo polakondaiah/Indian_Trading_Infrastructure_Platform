@@ -6,6 +6,7 @@ bus can later be swapped for Redis Streams / Kafka without changing producers.
 
 from __future__ import annotations
 
+import uuid
 from datetime import UTC, datetime
 from typing import Any, Literal
 
@@ -34,7 +35,7 @@ class DomainEvent(BaseModel):
     """Base class for all domain events."""
 
     event_type: str
-    event_id: str
+    event_id: str = Field(default_factory=lambda: uuid.uuid4().hex)
     occurred_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     payload: dict[str, Any] = Field(default_factory=dict)
 
@@ -65,3 +66,50 @@ class PositionEvent(DomainEvent):
     quantity: int
     average_cost: float
     realized_pnl: float
+
+
+class PositionUpdated(DomainEvent):
+    """A position change or mark-to-market update, streamed to terminals."""
+
+    event_type: str = "PositionUpdated"
+    account_id: str
+    instrument_id: str
+    symbol: str
+    quantity: int
+    average_cost: float
+    unrealized_pnl: float
+    last_price: float | None = None
+
+
+class QuoteUpdated(DomainEvent):
+    """A new best bid/ask quote for an instrument."""
+
+    event_type: str = "QuoteUpdated"
+    instrument_id: str
+    symbol: str
+    bid_price: float | None = None
+    bid_quantity: int = 0
+    ask_price: float | None = None
+    ask_quantity: int = 0
+
+
+class MarketTradeReceived(DomainEvent):
+    """A trade observed on the market."""
+
+    event_type: str = "MarketTradeReceived"
+    instrument_id: str
+    symbol: str
+    price: float
+    quantity: int
+
+
+class MarketSnapshotUpdated(DomainEvent):
+    """The latest aggregated market snapshot for an instrument."""
+
+    event_type: str = "MarketSnapshotUpdated"
+    instrument_id: str
+    symbol: str
+    last_price: float | None = None
+    bid_price: float | None = None
+    ask_price: float | None = None
+    volume: int = 0
