@@ -11,6 +11,13 @@ from trading_platform.gateways.nnf.protocol.codec import encode
 from trading_platform.gateways.nnf.protocol.messages import (
     BCAST_HEADER,
     MESSAGE_HEADER,
+    TRADE_CANCEL_IN,
+    TRADE_MOD_IN,
+    TRIMMED_BOARD_LOT_IN_TR,
+    TRIMMED_ORDER_CANCEL_IN_TR,
+    TRIMMED_ORDER_CONFIRMATION_TR,
+    TRIMMED_ORDER_MOD_IN_TR,
+    TRIMMED_TRADE_CONFIRMATION_TR,
     BcastMboMbpMessage,
     BcastOnlyMbpMessage,
     BcastTickerMessage,
@@ -31,6 +38,11 @@ from trading_platform.gateways.nnf.protocol.messages import (
     SignOnMessage,
     TickerIndexInfo,
     TradeConfirmationMessage,
+    TradeInquiryMessage,
+    TrimmedModCxlMessage,
+    TrimmedOrderEntryMessage,
+    TrimmedOrderResponseMessage,
+    TrimmedTradeConfirmationMessage,
 )
 
 #: Label clarifying the provenance of these fixtures.
@@ -354,5 +366,176 @@ NNF_FIXTURES.update(
         "bcast_mbo_mbp": encode(build_bcast_mbo_mbp()),
         "bcast_only_mbp": encode(build_bcast_only_mbp()),
         "bcast_ticker": encode(build_bcast_ticker()),
+    }
+)
+
+
+# ---------------------------------------------------------------------------
+# Trimmed (pack(2)) structures — spec Tables 136-140.
+# ---------------------------------------------------------------------------
+
+
+def build_trimmed_order_entry() -> TrimmedOrderEntryMessage:
+    """A synthetic trimmed order entry per MS_OE_REQUEST_TR (20000, 158 B)."""
+    return TrimmedOrderEntryMessage(
+        transaction_code=TRIMMED_BOARD_LOT_IN_TR,
+        user_id=10001,
+        token_no=123456,
+        instrument_name="NIFTY",
+        symbol="NIFTY",
+        strike_price=0,
+        account_number="",
+        book_type=0,
+        buy_sell_indicator=1,
+        disclosed_volume=0,
+        volume=75,
+        price=12000,
+        good_till_date=0,
+        trader_id=10001,
+        broker_id="BR001",
+        open_close="O",
+        settlor="",
+        pro_client_indicator=1,
+        pan="ABCDE1234F",
+        algo_id=0,
+    )
+
+
+def build_trimmed_order_confirmation() -> TrimmedOrderResponseMessage:
+    """A synthetic trimmed order confirmation per MS_OE_RESPONSE_TR (20073)."""
+    return TrimmedOrderResponseMessage(
+        transaction_code=TRIMMED_ORDER_CONFIRMATION_TR,
+        log_time=0,
+        user_id=10001,
+        timestamp=0,
+        token_no=123456,
+        instrument_name="NIFTY",
+        symbol="NIFTY",
+        order_number=42,
+        book_type=0,
+        buy_sell_indicator=1,
+        volume=75,
+        total_volume_remaining=75,
+        price=12000,
+        trader_id=10001,
+        broker_id="BR001",
+        open_close="O",
+        pro_client_indicator=1,
+        pan="ABCDE1234F",
+    )
+
+
+def build_trimmed_mod_request() -> TrimmedModCxlMessage:
+    """A synthetic trimmed order mod/cxl per MS_OM_REQUEST_TR (20040)."""
+    return TrimmedModCxlMessage(
+        transaction_code=TRIMMED_ORDER_MOD_IN_TR,
+        user_id=10001,
+        modified_cancelled_by="T",
+        token_no=123456,
+        instrument_name="NIFTY",
+        symbol="NIFTY",
+        order_number=42,
+        volume=100,
+        price=12100,
+        trader_id=10001,
+        broker_id="BR001",
+        pan="ABCDE1234F",
+    )
+
+
+def build_trimmed_cancel_request() -> TrimmedModCxlMessage:
+    """A synthetic trimmed cancel request per MS_OM_REQUEST_TR (20070)."""
+    return TrimmedModCxlMessage(
+        transaction_code=TRIMMED_ORDER_CANCEL_IN_TR,
+        user_id=10001,
+        modified_cancelled_by="T",
+        token_no=123456,
+        symbol="NIFTY",
+        order_number=42,
+        trader_id=10001,
+        broker_id="BR001",
+    )
+
+
+def build_trimmed_trade_confirmation() -> TrimmedTradeConfirmationMessage:
+    """A synthetic trimmed trade confirm per MS_TRADE_CONFIRM_TR (20222)."""
+    return TrimmedTradeConfirmationMessage(
+        transaction_code=TRIMMED_TRADE_CONFIRMATION_TR,
+        log_time=0,
+        trader_id=10001,
+        timestamp=0,
+        response_order_number=42,
+        broker_id="BR001",
+        buy_sell_indicator=1,
+        original_volume=75,
+        disclosed_volume=75,
+        remaining_volume=0,
+        disclosed_volume_remaining=0,
+        price=12000,
+        fill_number=1,
+        fill_quantity=75,
+        fill_price=12000,
+        volume_filled_today=75,
+        activity_type="B",
+        token_no=123456,
+        symbol="NIFTY",
+        open_close="O",
+        book_type="N",
+        pan="ABCDE1234F",
+    )
+
+
+def build_trade_mod_request() -> TradeInquiryMessage:
+    """A synthetic trade modification request per MS_TRADE_INQ_DATA (5445)."""
+    return TradeInquiryMessage(
+        header=MESSAGE_HEADER(transaction_code=TRADE_MOD_IN, message_length=234),
+        token_no=123456,
+        instrument_name="NIFTY",
+        symbol="NIFTY",
+        fill_number=1,
+        fill_quantity=75,
+        fill_price=12000,
+        mkt_type="1",
+        buy_open_close="O",
+        buy_broker_id="BR001",
+        sell_broker_id="BR002",
+        trader_id=10001,
+        requested_by="1",
+        sell_open_close="O",
+        buy_pan="ABCDE1234F",
+        sell_pan="ABCDE1234F",
+    )
+
+
+def build_trade_cancel_request() -> TradeInquiryMessage:
+    """A synthetic trade cancellation request per MS_TRADE_INQ_DATA (5440)."""
+    return TradeInquiryMessage(
+        header=MESSAGE_HEADER(transaction_code=TRADE_CANCEL_IN, message_length=234),
+        token_no=123456,
+        symbol="NIFTY",
+        fill_number=1,
+        fill_quantity=75,
+        fill_price=12000,
+        mkt_type="1",
+        buy_open_close="O",
+        buy_broker_id="BR001",
+        sell_broker_id="BR002",
+        trader_id=10001,
+        requested_by="1",
+        sell_open_close="O",
+        buy_pan="ABCDE1234F",
+        sell_pan="ABCDE1234F",
+    )
+
+
+NNF_FIXTURES.update(
+    {
+        "trimmed_order_entry": encode(build_trimmed_order_entry()),
+        "trimmed_order_confirmation": encode(build_trimmed_order_confirmation()),
+        "trimmed_mod_request": encode(build_trimmed_mod_request()),
+        "trimmed_cancel_request": encode(build_trimmed_cancel_request()),
+        "trimmed_trade_confirmation": encode(build_trimmed_trade_confirmation()),
+        "trade_mod_request": encode(build_trade_mod_request()),
+        "trade_cancel_request": encode(build_trade_cancel_request()),
     }
 )

@@ -22,6 +22,7 @@ from trading_platform.gateways.nnf.protocol.messages import (
     BCAST_HEADER,
     MESSAGE_HEADER,
     SUPPORTED_TRANSCODES,
+    TRIMMED_TRANSCODES,
     BcastMboMbpMessage,
     BcastOnlyMbpMessage,
     BcastTickerMessage,
@@ -43,6 +44,12 @@ from trading_platform.gateways.nnf.protocol.messages import (
     SignOnMessage,
     TickerIndexInfo,
     TradeConfirmationMessage,
+    TradeInquiryMessage,
+    TrimmedMessage,
+    TrimmedModCxlMessage,
+    TrimmedOrderEntryMessage,
+    TrimmedOrderResponseMessage,
+    TrimmedTradeConfirmationMessage,
 )
 
 
@@ -591,6 +598,388 @@ def decode_download_request(
 
 
 # ---------------------------------------------------------------------------
+# Trimmed structures (pragma pack(2)) — spec Tables 136-140.
+#
+# Trimmed packets omit the 40-byte MESSAGE_HEADER: the two-byte TransactionCode
+# sits at offset 0 and every field uses its C-struct offset verbatim (big-endian
+# on the wire). Encode/decode therefore operate on the raw packet from offset 0.
+# ---------------------------------------------------------------------------
+
+#: MS_OE_REQUEST_TR (Table 136, 158 bytes) field map from offset 0.
+_TRIMMED_OE_REQUEST_FIELDS = [
+    _Field("transaction_code", ">h", 2, 0),
+    _Field("user_id", ">i", 4, 2),
+    _Field("reason_code", ">h", 2, 6),
+    _Field("token_no", ">i", 4, 8),
+    # CONTRACT_DESC_TR (Table 137, 26 bytes) at offset 12.
+    _Field("instrument_name", "6s", 6, 12),
+    _Field("symbol", "10s", 10, 18),
+    _Field("expiry_date", ">i", 4, 28),
+    _Field("strike_price", ">i", 4, 32),
+    _Field("option_type", "2s", 2, 36),
+    _Field("account_number", "10s", 10, 38),
+    _Field("book_type", ">h", 2, 48),
+    _Field("buy_sell_indicator", ">h", 2, 50),
+    _Field("disclosed_volume", ">i", 4, 52),
+    _Field("volume", ">i", 4, 56),
+    _Field("price", ">i", 4, 60),
+    _Field("good_till_date", ">i", 4, 64),
+    # ST_ORDER_FLAGS (2 bytes at 68) is a bit structure; left reserved.
+    _Field("branch_id", ">h", 2, 70),
+    _Field("trader_id", ">i", 4, 72),
+    _Field("broker_id", "5s", 5, 76),
+    _Field("open_close", "s", 1, 81),
+    _Field("settlor", "12s", 12, 82),
+    _Field("pro_client_indicator", ">h", 2, 94),
+    # ADDITIONAL_ORDER_FLAGS (1 at 96) + Filler (4 at 98) left reserved.
+    _Field("nnf_field", ">d", 8, 102),
+    _Field("pan", "10s", 10, 110),
+    _Field("algo_id", ">i", 4, 120),
+    # Reserved SHORT 2 at 124, Reserved CHAR 32 at 126.
+]
+
+_TRIMMED_OE_REQUEST_RESERVED = [
+    (68, 2),   # ST_ORDER_FLAGS bit structure
+    (96, 1),   # ADDITIONAL_ORDER_FLAGS bit structure
+    (98, 4),   # Filler
+    (124, 2),  # Reserved SHORT
+    (126, 32),  # Reserved CHAR
+]
+
+#: MS_OM_REQUEST_TR (Table 138, 186 bytes) field map from offset 0.
+_TRIMMED_OM_REQUEST_FIELDS = [
+    _Field("transaction_code", ">h", 2, 0),
+    _Field("user_id", ">i", 4, 2),
+    _Field("modified_cancelled_by", "s", 1, 6),
+    _Field("token_no", ">i", 4, 8),
+    # CONTRACT_DESC_TR (Table 137, 26 bytes) at offset 12.
+    _Field("instrument_name", "6s", 6, 12),
+    _Field("symbol", "10s", 10, 18),
+    _Field("expiry_date", ">i", 4, 28),
+    _Field("strike_price", ">i", 4, 32),
+    _Field("option_type", "2s", 2, 36),
+    _Field("order_number", ">d", 8, 38),
+    _Field("account_number", "10s", 10, 46),
+    _Field("book_type", ">h", 2, 56),
+    _Field("buy_sell_indicator", ">h", 2, 58),
+    _Field("disclosed_volume", ">i", 4, 60),
+    _Field("disclosed_volume_remaining", ">i", 4, 64),
+    _Field("total_volume_remaining", ">i", 4, 68),
+    _Field("volume", ">i", 4, 72),
+    _Field("volume_filled_today", ">i", 4, 76),
+    _Field("price", ">i", 4, 80),
+    _Field("good_till_date", ">i", 4, 84),
+    _Field("entry_date_time", ">i", 4, 88),
+    _Field("last_modified", ">i", 4, 92),
+    # ST_ORDER_FLAGS (2 bytes at 96) is a bit structure; left reserved.
+    _Field("branch_id", ">h", 2, 98),
+    _Field("trader_id", ">i", 4, 100),
+    _Field("broker_id", "5s", 5, 104),
+    _Field("open_close", "s", 1, 109),
+    _Field("settlor", "12s", 12, 110),
+    _Field("pro_client_indicator", ">h", 2, 122),
+    # ADDITIONAL_ORDER_FLAGS (1 at 124) + Filler (4 at 126) left reserved.
+    _Field("nnf_field", ">d", 8, 130),
+    _Field("pan", "10s", 10, 138),
+    _Field("algo_id", ">i", 4, 148),
+    # Reserved SHORT 2 at 152.
+    _Field("last_activity_reference", ">q", 8, 154),
+    # Reserved CHAR 24 at 162.
+]
+
+_TRIMMED_OM_REQUEST_RESERVED = [
+    (96, 2),   # ST_ORDER_FLAGS bit structure
+    (124, 1),  # ADDITIONAL_ORDER_FLAGS bit structure
+    (126, 4),  # Filler
+    (152, 2),  # Reserved SHORT
+    (162, 24),  # Reserved CHAR
+]
+
+#: MS_OE_RESPONSE_TR (Table 139, 240 bytes) field map from offset 0.
+_TRIMMED_OE_RESPONSE_FIELDS = [
+    _Field("transaction_code", ">h", 2, 0),
+    _Field("log_time", ">i", 4, 2),
+    _Field("user_id", ">i", 4, 6),
+    _Field("error_code", ">h", 2, 10),
+    _Field("timestamp", ">q", 8, 12),
+    _Field("timestamp2", "s", 1, 20),
+    _Field("modified_cancelled_by", "s", 1, 21),
+    _Field("reason_code", ">h", 2, 22),
+    _Field("token_no", ">i", 4, 24),
+    # CONTRACT_DESC_TR (Table 137, 26 bytes) at offset 28.
+    _Field("instrument_name", "6s", 6, 28),
+    _Field("symbol", "10s", 10, 34),
+    _Field("expiry_date", ">i", 4, 44),
+    _Field("strike_price", ">i", 4, 48),
+    _Field("option_type", "2s", 2, 52),
+    _Field("closeout_flag", "s", 1, 54),
+    _Field("order_number", ">d", 8, 56),
+    _Field("account_number", "10s", 10, 64),
+    _Field("book_type", ">h", 2, 74),
+    _Field("buy_sell_indicator", ">h", 2, 76),
+    _Field("disclosed_volume", ">i", 4, 78),
+    _Field("disclosed_volume_remaining", ">i", 4, 82),
+    _Field("total_volume_remaining", ">i", 4, 86),
+    _Field("volume", ">i", 4, 90),
+    _Field("volume_filled_today", ">i", 4, 94),
+    _Field("price", ">i", 4, 98),
+    _Field("good_till_date", ">i", 4, 102),
+    _Field("entry_date_time", ">i", 4, 106),
+    _Field("last_modified", ">i", 4, 110),
+    # ST_ORDER_FLAGS (2 bytes at 114) is a bit structure; left reserved.
+    _Field("branch_id", ">h", 2, 116),
+    _Field("trader_id", ">i", 4, 118),
+    _Field("broker_id", "5s", 5, 122),
+    _Field("open_close", "s", 1, 127),
+    _Field("settlor", "12s", 12, 128),
+    _Field("pro_client_indicator", ">h", 2, 140),
+    # ADDITIONAL_ORDER_FLAGS (1 at 142) + Filler (4 at 144) left reserved.
+    _Field("nnf_field", ">d", 8, 148),
+    _Field("timestamp_ns", ">q", 8, 156),
+    _Field("pan", "10s", 10, 164),
+    _Field("algo_id", ">i", 4, 174),
+    # Reserved SHORT 2 at 178.
+    _Field("last_activity_reference", ">q", 8, 180),
+    # Reserved CHAR 52 at 188.
+]
+
+_TRIMMED_OE_RESPONSE_RESERVED = [
+    (114, 2),   # ST_ORDER_FLAGS bit structure
+    (142, 1),   # ADDITIONAL_ORDER_FLAGS bit structure
+    (144, 4),   # Filler
+    (178, 2),   # Reserved SHORT
+    (188, 52),  # Reserved CHAR
+]
+
+#: MS_TRADE_CONFIRM_TR (Table 140, 230 bytes) field map from offset 0.
+_TRIMMED_TRADE_CONFIRM_FIELDS = [
+    _Field("transaction_code", ">h", 2, 0),
+    _Field("log_time", ">i", 4, 2),
+    _Field("trader_id", ">i", 4, 6),
+    _Field("timestamp", ">q", 8, 10),
+    _Field("timestamp1", ">d", 8, 18),
+    _Field("timestamp2", ">d", 8, 26),
+    _Field("response_order_number", ">d", 8, 34),
+    _Field("broker_id", "5s", 5, 42),
+    # Reserved CHAR 1 at 47.
+    _Field("account_number", "10s", 10, 48),
+    _Field("buy_sell_indicator", ">h", 2, 58),
+    _Field("original_volume", ">i", 4, 60),
+    _Field("disclosed_volume", ">i", 4, 64),
+    _Field("remaining_volume", ">i", 4, 68),
+    _Field("disclosed_volume_remaining", ">i", 4, 72),
+    _Field("price", ">i", 4, 76),
+    # ST_ORDER_FLAGS (2 bytes at 80) is a bit structure; left reserved.
+    _Field("good_till_date", ">i", 4, 82),
+    _Field("fill_number", ">i", 4, 86),
+    _Field("fill_quantity", ">i", 4, 90),
+    _Field("fill_price", ">i", 4, 94),
+    _Field("volume_filled_today", ">i", 4, 98),
+    _Field("activity_type", "2s", 2, 102),
+    _Field("activity_time", ">i", 4, 104),
+    _Field("token_no", ">i", 4, 108),
+    # CONTRACT_DESC_TR (Table 137, 26 bytes) at offset 112.
+    _Field("instrument_name", "6s", 6, 112),
+    _Field("symbol", "10s", 10, 118),
+    _Field("expiry_date", ">i", 4, 128),
+    _Field("strike_price", ">i", 4, 132),
+    _Field("option_type", "2s", 2, 136),
+    _Field("open_close", "s", 1, 138),
+    _Field("book_type", "s", 1, 139),
+    _Field("participant", "12s", 12, 140),
+    # ADDITIONAL_ORDER_FLAGS (1 at 152) left reserved.
+    _Field("pan", "10s", 10, 153),
+    _Field("algo_id", ">i", 4, 164),
+    # Reserved SHORT 2 at 168.
+    _Field("last_activity_reference", ">q", 8, 170),
+    # Reserved CHAR 52 at 178.
+]
+
+_TRIMMED_TRADE_CONFIRM_RESERVED = [
+    (47, 1),   # Reserved CHAR
+    (80, 2),   # ST_ORDER_FLAGS bit structure
+    (152, 1),  # ADDITIONAL_ORDER_FLAGS bit structure
+    (168, 2),  # Reserved SHORT
+    (178, 52),  # Reserved CHAR
+]
+
+
+#: field-map / packet length / reserved ranges for each trimmed layout.
+_TRIMMED_LAYOUTS: dict[type[TrimmedMessage], tuple[list[_Field], int, list[tuple[int, int]]]] = {
+    TrimmedOrderEntryMessage: (
+        _TRIMMED_OE_REQUEST_FIELDS,
+        158,
+        _TRIMMED_OE_REQUEST_RESERVED,
+    ),
+    TrimmedModCxlMessage: (
+        _TRIMMED_OM_REQUEST_FIELDS,
+        186,
+        _TRIMMED_OM_REQUEST_RESERVED,
+    ),
+    TrimmedOrderResponseMessage: (
+        _TRIMMED_OE_RESPONSE_FIELDS,
+        240,
+        _TRIMMED_OE_RESPONSE_RESERVED,
+    ),
+    TrimmedTradeConfirmationMessage: (
+        _TRIMMED_TRADE_CONFIRM_FIELDS,
+        230,
+        _TRIMMED_TRADE_CONFIRM_RESERVED,
+    ),
+}
+
+
+def validate_trimmed_layouts() -> None:
+    """Assert the trimmed structure invariants (spec Tables 136-140)."""
+    for model, (fields, total, reserved) in _TRIMMED_LAYOUTS.items():
+        occupied: list[tuple[int, int]] = []
+        for field in fields:
+            assert field.offset + field.size <= total, (
+                f"{model.__name__}.{field.name} exceeds {total} bytes"
+            )
+            occupied.append((field.offset, field.offset + field.size))
+        occupied.sort()
+        for (_, prev_end), (start, _end) in zip(occupied, occupied[1:], strict=False):
+            assert start >= prev_end, f"{model.__name__} fields overlap at {start}"
+        for start, size in reserved:
+            reserved_end = start + size
+            assert reserved_end <= total, f"{model.__name__} reserved exceeds packet"
+            for field_start, field_end in occupied:
+                assert field_end <= start or field_start >= reserved_end, (
+                    f"{model.__name__} field overlaps reserved range at {start}"
+                )
+
+
+def encode_trimmed(message: TrimmedMessage) -> bytes:
+    """Encode a trimmed (pack(2)) message with its declared layout."""
+    fields, total, _reserved = _TRIMMED_LAYOUTS[type(message)]
+    buffer = bytearray(b"\x00" * total)
+    for field in fields:
+        value = getattr(message, field.name)
+        packed = (
+            _pad_ascii(value, field.size)
+            if isinstance(value, str)
+            else struct.pack(field.fmt, value)
+        )
+        buffer[field.offset : field.offset + field.size] = packed
+    return bytes(buffer)
+
+
+def decode_trimmed(
+    raw: bytes, model: type[TrimmedMessage]
+) -> TrimmedMessage:
+    """Decode a trimmed (pack(2)) message from its raw wire bytes."""
+    fields, total, _reserved = _TRIMMED_LAYOUTS[model]
+    if len(raw) < total:
+        raise ValueError(f"trimmed {model.__name__} packet too short: {len(raw)}")
+    kwargs: dict[str, Any] = {}
+    for field in fields:
+        chunk = raw[field.offset : field.offset + field.size]
+        if _is_string_field(model, field.name):
+            kwargs[field.name] = _unpad_ascii(chunk)
+        else:
+            kwargs[field.name] = struct.unpack(field.fmt, chunk)[0]
+    return model(**kwargs)
+
+
+# ---------------------------------------------------------------------------
+# MS_TRADE_INQ_DATA (spec Table 31, 234 bytes) — trade mod/cancel family.
+# ---------------------------------------------------------------------------
+
+#: (model attr, struct fmt, byte size, wire offset) transcribed from Table 31.
+_TRADE_INQ_FIELDS = [
+    _Field("token_no", ">i", 4, 40),
+    # CONTRACT_DESC (Table 27, 28 bytes) begins at offset 44.
+    _Field("instrument_name", "6s", 6, 44),
+    _Field("symbol", "10s", 10, 50),
+    _Field("expiry_date", ">i", 4, 60),
+    _Field("strike_price", ">i", 4, 64),
+    _Field("option_type", "2s", 2, 68),
+    _Field("ca_level", ">h", 2, 70),
+    _Field("fill_number", ">i", 4, 72),
+    _Field("fill_quantity", ">i", 4, 76),
+    _Field("fill_price", ">i", 4, 80),
+    _Field("mkt_type", "s", 1, 84),
+    _Field("buy_open_close", "s", 1, 85),
+    # Reserved LONG 4 at 86.
+    _Field("buy_broker_id", "5s", 5, 90),
+    _Field("sell_broker_id", "5s", 5, 95),
+    _Field("trader_id", ">i", 4, 100),
+    _Field("requested_by", "s", 1, 104),
+    _Field("sell_open_close", "s", 1, 105),
+    _Field("buy_account_number", "10s", 10, 106),
+    _Field("sell_account_number", "10s", 10, 116),
+    # Reserved CHAR 24 at 126, ReservedFiller 2 at 150, Reserved 2 at 152.
+    _Field("buy_pan", "10s", 10, 154),
+    _Field("sell_pan", "10s", 10, 164),
+    # Reserved CHAR 60 at 174 completes the 234-byte packet.
+]
+
+_TRADE_INQ_RESERVED_RANGES = [
+    (86, 4),    # Reserved LONG
+    (126, 24),  # Reserved CHAR
+    (150, 2),   # ReservedFiller
+    (152, 2),   # Reserved CHAR
+    (174, 60),  # Reserved CHAR
+]
+
+
+def validate_trade_inq_layout() -> None:
+    """Assert MS_TRADE_INQ_DATA invariants (spec Table 31)."""
+    total = 234
+    occupied: list[tuple[int, int]] = []
+    for field in _TRADE_INQ_FIELDS:
+        assert field.offset >= _HEADER_SIZE, f"{field.name} overlaps header"
+        assert field.offset + field.size <= total, (
+            f"{field.name} exceeds {total} bytes"
+        )
+        occupied.append((field.offset, field.offset + field.size))
+
+    occupied.sort()
+    for (_, prev_end), (start, _end) in zip(occupied, occupied[1:], strict=False):
+        assert start >= prev_end, f"fields overlap at offset {start}"
+
+    for start, size in _TRADE_INQ_RESERVED_RANGES:
+        reserved_end = start + size
+        assert reserved_end <= total, "reserved range exceeds packet"
+        for field_start, field_end in occupied:
+            assert field_end <= start or field_start >= reserved_end, (
+                f"defined field overlaps reserved range at {start}"
+            )
+
+
+def encode_trade_inquiry(message: TradeInquiryMessage) -> bytes:
+    buffer = bytearray(b"\x00" * message.packet_length)
+    buffer[:_HEADER_SIZE] = encode_header(message.build_header())
+    for field in _TRADE_INQ_FIELDS:
+        value = getattr(message, field.name)
+        packed = (
+            _pad_ascii(value, field.size)
+            if isinstance(value, str)
+            else struct.pack(field.fmt, value)
+        )
+        buffer[field.offset : field.offset + field.size] = packed
+    return bytes(buffer)
+
+
+def decode_trade_inquiry(
+    raw: bytes,
+    header: MESSAGE_HEADER,
+    model: type[TradeInquiryMessage] = TradeInquiryMessage,
+) -> TradeInquiryMessage:
+    if len(raw) < 234:
+        raise ValueError(f"trade inquiry packet too short: {len(raw)}")
+    kwargs: dict[str, Any] = {"header": header}
+    for field in _TRADE_INQ_FIELDS:
+        chunk = raw[field.offset : field.offset + field.size]
+        if _is_string_field(model, field.name):
+            kwargs[field.name] = _unpad_ascii(chunk)
+        else:
+            kwargs[field.name] = struct.unpack(field.fmt, chunk)[0]
+    return model(**kwargs)
+
+
+# ---------------------------------------------------------------------------
 # BCAST_HEADER (spec Table 3, 40 bytes)
 # ---------------------------------------------------------------------------
 
@@ -1024,6 +1413,10 @@ class NNFCodec:
             return encode_signoff_out(message)
         if isinstance(message, MessageDownloadRequest):
             return encode_download_request(message)
+        if isinstance(message, TradeInquiryMessage):
+            return encode_trade_inquiry(message)
+        if isinstance(message, TrimmedMessage):
+            return encode_trimmed(message)
         if isinstance(message, BcastMboMbpMessage):
             return encode_bcast_mbo_mbp(message)
         if isinstance(message, BcastTickerMessage):
@@ -1055,11 +1448,31 @@ class NNFCodec:
             return header, decode_signoff_out(raw, header, model)
         if model is MessageDownloadRequest:
             return header, decode_download_request(raw, header, model)
+        if issubclass(model, TradeInquiryMessage):
+            return header, decode_trade_inquiry(raw, header, model)
         if issubclass(model, _HEADER_ONLY_MODELS):
             return header, _decode_header_only(raw, header, model)
         raise ValueError(
             f"unsupported transaction code: {header.transaction_code}"
         )
+
+    def decode_trimmed(self, raw: bytes) -> tuple[int, TrimmedMessage]:
+        """Decode a trimmed (pack(2)) packet from its raw wire bytes.
+
+        Trimmed packets carry a two-byte transaction code at offset 0 instead
+        of a 40-byte MESSAGE_HEADER, so they dispatch through
+        :data:`TRIMMED_TRANSCODES` and never through the header-based path.
+        Returns ``(transaction_code, message)``.
+        """
+        if len(raw) < 2:
+            raise ValueError(f"trimmed packet too short: {len(raw)}")
+        transaction_code = struct.unpack(">h", raw[:2])[0]
+        model = TRIMMED_TRANSCODES.get(transaction_code)
+        if model is None:
+            raise ValueError(
+                f"unsupported trimmed transaction code: {transaction_code}"
+            )
+        return transaction_code, decode_trimmed(raw, model)
 
     def decode_broadcast(self, raw: bytes) -> tuple[BCAST_HEADER, object]:
         """Decode a broadcast packet prefixed with a BCAST_HEADER."""

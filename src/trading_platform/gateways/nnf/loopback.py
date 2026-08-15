@@ -34,6 +34,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import random
+import struct
 from dataclasses import dataclass, field
 
 from trading_platform.gateways.nnf.protocol.broadcast import (
@@ -43,6 +44,15 @@ from trading_platform.gateways.nnf.protocol.codec import NNFCodec, decode_header
 from trading_platform.gateways.nnf.protocol.messages import (
     BCAST_HEADER,
     MESSAGE_HEADER,
+    TRIMMED_BOARD_LOT_IN_TR,
+    TRIMMED_ORDER_CANCEL_IN_TR,
+    TRIMMED_ORDER_CONFIRMATION_TR,
+    TRIMMED_ORDER_CXL_CONFIRMATION_TR,
+    TRIMMED_ORDER_MOD_CONFIRMATION_TR,
+    TRIMMED_ORDER_MOD_IN_TR,
+    TRIMMED_ORDER_QUICK_CANCEL_IN_TR,
+    TRIMMED_TRADE_CONFIRMATION_TR,
+    TRIMMED_TRANSCODES,
     BcastMboMbpMessage,
     BcastOnlyMbpMessage,
     BcastTickerMessage,
@@ -60,7 +70,15 @@ from trading_platform.gateways.nnf.protocol.messages import (
     SignOffOutMessage,
     SignOnMessage,
     TickerIndexInfo,
+    TradeCancellationOutMessage,
     TradeConfirmationMessage,
+    TradeErrorResponseMessage,
+    TradeInquiryMessage,
+    TradeModificationConfirmationMessage,
+    TrimmedModCxlMessage,
+    TrimmedOrderEntryMessage,
+    TrimmedOrderResponseMessage,
+    TrimmedTradeConfirmationMessage,
 )
 
 codec = NNFCodec()
@@ -85,6 +103,28 @@ async def read_frame(reader: asyncio.StreamReader) -> bytes:
     header = decode_header(header_bytes)
     body = await _read_exact(reader, header.message_length - _HEADER_SIZE)
     return header_bytes + body
+
+
+async def read_any_frame(reader: asyncio.StreamReader) -> tuple[bytes, bool]:
+    """Read one interactive frame, returning ``(packet, is_trimmed)``.
+
+    Trimmed (pack(2)) packets begin with a two-byte transaction code and carry
+    no MESSAGE_HEADER, so their length comes from the codec's fixed layouts
+    rather than ``message_length``. The caller dispatches via
+    :meth:`NNFCodec.decode_trimmed` when ``is_trimmed`` is true.
+    """
+    prefix = await _read_exact(reader, 2)
+    if len(prefix) < 2:
+        raise ConnectionError("NNF loopback connection closed")
+    transcode = struct.unpack(">h", prefix)[0]
+    if transcode in TRIMMED_TRANSCODES:
+        model = TRIMMED_TRANSCODES[transcode]
+        rest = await _read_exact(reader, model.packet_length - 2)
+        return prefix + rest, True
+    header_bytes = prefix + await _read_exact(reader, _HEADER_SIZE - 2)
+    header = decode_header(header_bytes)
+    body = await _read_exact(reader, header.message_length - _HEADER_SIZE)
+    return header_bytes + body, False
 
 
 @dataclass
@@ -157,20 +197,28 @@ class FakeExchangeServer:
         try:
             while True:
                 try:
-                    packet = await read_frame(reader)
+                    packet, is_trimmed = await read_any_frame(reader)
                 except (ConnectionError, asyncio.IncompleteReadError, EOFError):
                     break
-                header, message = codec.decode(packet)
-                response = self._dispatch(header.transaction_code, message, signed_on)
+                if is_trimmed:
+                    transcode, message = codec.decode_trimmed(packet)
+                    response = self._dispatch(transcode, message, signed_on)
+                else:
+                    header, decoded = codec.decode(packet)
+                    transcode = header.transaction_code
+                    response = self._dispatch(transcode, decoded, signed_on)
                 if response is not None:
                     writer.write(codec.encode(response))
                     await writer.drain()
-                    if isinstance(response, OrderConfirmationMessage):
-                        self._writers[int(response.order_number)] = writer
-                    await self._push_auto_fills(header.transaction_code, response, writer)
+                    if isinstance(
+                        response, (OrderConfirmationMessage, TrimmedOrderResponseMessage)
+                    ):
+                        order_number = int(response.order_number)
+                        self._writers[order_number] = writer
+                    await self._push_auto_fills(transcode, response, writer)
                 if response is not None and getattr(response, "transaction_code", None) == 2321:
                     break
-                if header.transaction_code == 2300:
+                if transcode == 2300:
                     signed_on = True
         finally:
             writer.close()
@@ -196,9 +244,23 @@ class FakeExchangeServer:
             return self._order_cancellation_response(message)
         if transcode == 2320:
             return SignOffOutMessage(
-                header=MESSAGE_HEADER(transaction_code=2321, message_length=190),
-                user_id=getattr(message, "header", MESSAGE_HEADER(transaction_code=0)).trader_id,
+                header=MESSAGE_HEADER(
+                    transaction_code=2321, message_length=190
+                ),
+                user_id=getattr(
+                    message, "header", MESSAGE_HEADER(transaction_code=0)
+                ).trader_id,
             )
+        if transcode == TRIMMED_BOARD_LOT_IN_TR:
+            return self._trimmed_order_entry_response(message)
+        if transcode in (TRIMMED_ORDER_MOD_IN_TR, TRIMMED_ORDER_QUICK_CANCEL_IN_TR):
+            return self._trimmed_order_modification_response(message)
+        if transcode == TRIMMED_ORDER_CANCEL_IN_TR:
+            return self._trimmed_order_cancellation_response(message)
+        if transcode == 5445:
+            return self._trade_modification_response(message)
+        if transcode == 5440:
+            return self._trade_cancellation_response(message)
         return None
 
     # ------------------------------------------------------------- responses
@@ -306,6 +368,134 @@ class FakeExchangeServer:
             total_volume_remaining=state.remaining,
         )
 
+    # --------------------------------------------------- trimmed responses
+
+    def _trimmed_order_entry_response(self, message: object) -> TrimmedOrderResponseMessage:
+        if not isinstance(message, TrimmedOrderEntryMessage):
+            request = TrimmedOrderEntryMessage()
+        else:
+            request = message
+        order_number = self._next_order_number
+        self._next_order_number += 1
+        self._orders[order_number] = _OrderState(
+            order_number=order_number,
+            token_no=request.token_no,
+            price=request.price,
+            volume=request.volume,
+            remaining=request.volume,
+            client_ref=order_number,
+        )
+        return TrimmedOrderResponseMessage(
+            transaction_code=TRIMMED_ORDER_CONFIRMATION_TR,
+            order_number=order_number,
+            token_no=request.token_no,
+            price=request.price,
+            volume=request.volume,
+            total_volume_remaining=request.volume,
+        )
+
+    def _trimmed_order_modification_response(
+        self, message: object
+    ) -> TrimmedOrderResponseMessage:
+        request = (
+            message if isinstance(message, TrimmedModCxlMessage) else TrimmedModCxlMessage()
+        )
+        order_number = int(request.order_number)
+        state = self._orders.get(order_number)
+        if state is None or state.cancelled:
+            return TrimmedOrderResponseMessage(
+                transaction_code=TRIMMED_ORDER_CXL_CONFIRMATION_TR,
+                order_number=order_number,
+                reason_code=1,
+            )
+        state.price = request.price
+        state.volume = request.volume
+        state.remaining = request.volume
+        return TrimmedOrderResponseMessage(
+            transaction_code=TRIMMED_ORDER_MOD_CONFIRMATION_TR,
+            order_number=order_number,
+            token_no=state.token_no,
+            price=request.price,
+            volume=request.volume,
+            total_volume_remaining=request.volume,
+        )
+
+    def _trimmed_order_cancellation_response(
+        self, message: object
+    ) -> TrimmedOrderResponseMessage:
+        request = (
+            message if isinstance(message, TrimmedModCxlMessage) else TrimmedModCxlMessage()
+        )
+        order_number = int(request.order_number)
+        state = self._orders.get(order_number)
+        if state is None or state.cancelled:
+            return TrimmedOrderResponseMessage(
+                transaction_code=TRIMMED_ORDER_CXL_CONFIRMATION_TR,
+                order_number=order_number,
+                reason_code=1,
+            )
+        state.cancelled = True
+        return TrimmedOrderResponseMessage(
+            transaction_code=TRIMMED_ORDER_CXL_CONFIRMATION_TR,
+            order_number=order_number,
+            token_no=state.token_no,
+            price=state.price,
+            volume=state.volume,
+            total_volume_remaining=state.remaining,
+        )
+
+    # ----------------------------------------- trade mod / cancel responses
+
+    def _trade_modification_response(self, message: object) -> object:
+        if not isinstance(message, TradeInquiryMessage):
+            return TradeErrorResponseMessage(
+                header=MESSAGE_HEADER(
+                    transaction_code=2223, message_length=234, error_code=9
+                )
+            )
+        order = self._find_order_by_token(message.token_no)
+        if order is None:
+            return TradeErrorResponseMessage(
+                header=MESSAGE_HEADER(
+                    transaction_code=2223, message_length=234, error_code=4
+                ),
+                fill_number=message.fill_number,
+            )
+        return TradeModificationConfirmationMessage(
+            header=MESSAGE_HEADER(
+                transaction_code=2287, message_length=296, trader_id=message.trader_id
+            ),
+            response_order_number=order.order_number,
+            fill_number=message.fill_number,
+            fill_quantity=message.fill_quantity,
+            fill_price=message.fill_price,
+            token_no=message.token_no,
+            price=order.price,
+        )
+
+    def _find_order_by_token(self, token_no: int) -> _OrderState | None:
+        for order in self._orders.values():
+            if order.token_no == token_no:
+                return order
+        return None
+
+    def _trade_cancellation_response(self, message: object) -> object:
+        if not isinstance(message, TradeInquiryMessage):
+            return TradeErrorResponseMessage(
+                header=MESSAGE_HEADER(
+                    transaction_code=2223, message_length=234, error_code=9
+                )
+            )
+        return TradeCancellationOutMessage(
+            header=MESSAGE_HEADER(
+                transaction_code=5441, message_length=234
+            ),
+            token_no=message.token_no,
+            fill_number=message.fill_number,
+            fill_quantity=message.fill_quantity,
+            fill_price=message.fill_price,
+        )
+
     # ----------------------------------------------------------- fill push
 
     async def _push_auto_fills(
@@ -314,19 +504,33 @@ class FakeExchangeServer:
         """Push unsolicited trade confirmations after an order confirmation."""
         if not self.auto_fill:
             return
-        if not isinstance(response, OrderConfirmationMessage):
-            return
-        order_number = int(response.order_number)
-        state = self._orders.get(order_number)
-        if state is None or state.remaining <= 0:
-            return
-        if self.fill_chunks:
-            for chunk in self.fill_chunks:
-                await self._push_fill(state, writer, quantity=chunk)
-                if state.remaining <= 0:
-                    break
-        else:
-            await self._push_fill(state, writer, quantity=state.remaining)
+        if isinstance(response, OrderConfirmationMessage):
+            order_number = int(response.order_number)
+            state = self._orders.get(order_number)
+            if state is None or state.remaining <= 0:
+                return
+            if self.fill_chunks:
+                for chunk in self.fill_chunks:
+                    await self._push_fill(state, writer, quantity=chunk)
+                    if state.remaining <= 0:
+                        break
+            else:
+                await self._push_fill(state, writer, quantity=state.remaining)
+        elif (
+            isinstance(response, TrimmedOrderResponseMessage)
+            and response.transaction_code == 20073
+        ):
+            order_number = int(response.order_number)
+            state = self._orders.get(order_number)
+            if state is None or state.remaining <= 0:
+                return
+            if self.fill_chunks:
+                for chunk in self.fill_chunks:
+                    await self._push_trimmed_fill(state, writer, quantity=chunk)
+                    if state.remaining <= 0:
+                        break
+            else:
+                await self._push_trimmed_fill(state, writer, quantity=state.remaining)
 
     async def fill(
         self, order_number: int, *, quantity: int | None = None, price: int | None = None
@@ -398,6 +602,52 @@ class FakeExchangeServer:
         writer.write(codec.encode(message))
         await writer.drain()
 
+    async def _push_trimmed_fill(
+        self,
+        state: _OrderState,
+        writer: asyncio.StreamWriter,
+        *,
+        quantity: int,
+        price: int | None = None,
+    ) -> None:
+        if quantity <= 0 or state.remaining <= 0:
+            return
+        fill_qty = min(quantity, state.remaining)
+        fill_price = state.price if price is None else price
+        state.remaining -= fill_qty
+        state.filled_volume += fill_qty
+        state.fill_number += 1
+        message = TrimmedTradeConfirmationMessage(
+            transaction_code=TRIMMED_TRADE_CONFIRMATION_TR,
+            log_time=0,
+            trader_id=0,
+            timestamp=0,
+            response_order_number=state.order_number,
+            broker_id="BR001",
+            account_number="",
+            buy_sell_indicator=1,
+            original_volume=state.volume,
+            disclosed_volume=state.volume,
+            remaining_volume=state.remaining,
+            disclosed_volume_remaining=state.remaining,
+            price=state.price,
+            good_till_date=0,
+            fill_number=self._next_fill_number,
+            fill_quantity=fill_qty,
+            fill_price=fill_price,
+            volume_filled_today=state.filled_volume,
+            activity_type="B",
+            activity_time=0,
+            token_no=state.token_no,
+            symbol="",
+            open_close="O",
+            book_type="N",
+            last_activity_reference=0,
+        )
+        self._next_fill_number += 1
+        writer.write(codec.encode(message))
+        await writer.drain()
+
     # ------------------------------------------------------------ inspection
 
     def order_state(self, order_number: int) -> _OrderState | None:
@@ -427,7 +677,8 @@ class LoopbackTransport:
     async def receive(self) -> bytes:
         if self._reader is None:
             raise RuntimeError("loopback transport not connected")
-        return await read_frame(self._reader)
+        packet, _is_trimmed = await read_any_frame(self._reader)
+        return packet
 
     async def close(self) -> None:
         if self._writer is not None:

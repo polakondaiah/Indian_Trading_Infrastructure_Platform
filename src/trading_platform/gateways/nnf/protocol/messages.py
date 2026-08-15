@@ -356,6 +356,279 @@ class TradeModificationRejectMessage(TradeConfirmationMessage):
 
 
 # ---------------------------------------------------------------------------
+# Trimmed structures (pragma pack(2)) — spec Tables 136-140.
+# ---------------------------------------------------------------------------
+
+#: Trimmed order entry request / trimmed ack (Table 136).
+TRIMMED_BOARD_LOT_IN_TR = 20000
+TRIMMED_BOARD_LOT_ACK_IN_TR = 20400
+#: Trimmed order mod / cxl / quick-cancel requests + acks (Table 138).
+TRIMMED_ORDER_MOD_IN_TR = 20040
+TRIMMED_ORDER_CANCEL_IN_TR = 20070
+TRIMMED_ORDER_QUICK_CANCEL_IN_TR = 20060
+TRIMMED_ORDER_MOD_ACK_IN_TR = 20402
+TRIMMED_ORDER_CANCEL_ACK_IN_TR = 20404
+#: Trimmed order responses (Table 139).
+TRIMMED_ORDER_CONFIRMATION_TR = 20073
+TRIMMED_ORDER_MOD_CONFIRMATION_TR = 20074
+TRIMMED_ORDER_CXL_CONFIRMATION_TR = 20075
+#: Trimmed trade confirmation (Table 140).
+TRIMMED_TRADE_CONFIRMATION_TR = 20222
+
+
+class TrimmedMessage(BaseModel):
+    """Base for trimmed (pack(2)) NNF packets.
+
+    Trimmed structures omit the 40-byte MESSAGE_HEADER and begin directly
+    with a two-byte TransactionCode (spec §Trimmed Structures). Wire offsets
+    are the C struct offsets; the codec writes the declared layout verbatim.
+    """
+
+    model_config = ConfigDict(validate_assignment=True)
+
+    transaction_code: int = 0
+
+    packet_length: ClassVar[int]
+
+
+class TrimmedOrderEntryMessage(TrimmedMessage):
+    """Trimmed order entry request/ack (MS_OE_REQUEST_TR, 158 bytes).
+
+    Shared by BOARD_LOT_IN_TR (20000) and TRIMMED_BOARD_LOT_ACK_IN (20400).
+    """
+
+    user_id: int = 0
+    reason_code: int = 0
+    token_no: int = 0
+    # CONTRACT_DESC_TR (Table 137, 26 bytes) sub-fields.
+    instrument_name: str = ""
+    symbol: str = ""
+    expiry_date: int = 0
+    strike_price: int = 0
+    option_type: str = ""
+    account_number: str = ""
+    book_type: int = 0
+    buy_sell_indicator: int = 0
+    disclosed_volume: int = 0
+    volume: int = 0
+    price: int = 0
+    good_till_date: int = 0
+    branch_id: int = 0
+    trader_id: int = 0
+    broker_id: str = ""
+    open_close: str = ""
+    settlor: str = ""
+    pro_client_indicator: int = 0
+    nnf_field: int = 0
+    pan: str = ""
+    algo_id: int = 0
+
+    packet_length: ClassVar[int] = 158
+
+
+class TrimmedModCxlMessage(TrimmedMessage):
+    """Trimmed order mod/cxl/quick-cancel request + ack (MS_OM_REQUEST_TR).
+
+    Shared by ORDER_MOD_IN_TR (20040), ORDER_CANCEL_IN_TR (20070),
+    ORDER_QUICK_CANCEL_IN_TR (20060), TRIMMED_ORDER_MOD_ACK_IN (20402) and
+    TRIMMED_ORDER_CANCEL_ACK_IN (20404).
+    """
+
+    user_id: int = 0
+    modified_cancelled_by: str = ""
+    token_no: int = 0
+    # CONTRACT_DESC_TR (Table 137, 26 bytes) sub-fields.
+    instrument_name: str = ""
+    symbol: str = ""
+    expiry_date: int = 0
+    strike_price: int = 0
+    option_type: str = ""
+    order_number: int = 0
+    account_number: str = ""
+    book_type: int = 0
+    buy_sell_indicator: int = 0
+    disclosed_volume: int = 0
+    disclosed_volume_remaining: int = 0
+    total_volume_remaining: int = 0
+    volume: int = 0
+    volume_filled_today: int = 0
+    price: int = 0
+    good_till_date: int = 0
+    entry_date_time: int = 0
+    last_modified: int = 0
+    branch_id: int = 0
+    trader_id: int = 0
+    broker_id: str = ""
+    open_close: str = ""
+    settlor: str = ""
+    pro_client_indicator: int = 0
+    nnf_field: int = 0
+    pan: str = ""
+    algo_id: int = 0
+    last_activity_reference: int = 0
+
+    packet_length: ClassVar[int] = 186
+
+
+class TrimmedOrderResponseMessage(TrimmedMessage):
+    """Trimmed order confirmation (MS_OE_RESPONSE_TR, 240 bytes).
+
+    Shared by ORDER_CONFIRMATION_TR (20073), ORDER_MOD_CONFIRMATION_TR
+    (20074) and ORDER_CXL_CONFIRMATION_TR (20075).
+    """
+
+    log_time: int = 0
+    user_id: int = 0
+    error_code: int = 0
+    timestamp: int = 0
+    timestamp2: str = ""
+    modified_cancelled_by: str = ""
+    reason_code: int = 0
+    token_no: int = 0
+    # CONTRACT_DESC_TR (Table 137, 26 bytes) sub-fields.
+    instrument_name: str = ""
+    symbol: str = ""
+    expiry_date: int = 0
+    strike_price: int = 0
+    option_type: str = ""
+    closeout_flag: str = ""
+    timestamp_ns: int = 0
+    order_number: int = 0
+    account_number: str = ""
+    book_type: int = 0
+    buy_sell_indicator: int = 0
+    disclosed_volume: int = 0
+    disclosed_volume_remaining: int = 0
+    total_volume_remaining: int = 0
+    volume: int = 0
+    volume_filled_today: int = 0
+    price: int = 0
+    good_till_date: int = 0
+    entry_date_time: int = 0
+    last_modified: int = 0
+    branch_id: int = 0
+    trader_id: int = 0
+    broker_id: str = ""
+    open_close: str = ""
+    settlor: str = ""
+    pro_client_indicator: int = 0
+    nnf_field: int = 0
+    pan: str = ""
+    algo_id: int = 0
+    last_activity_reference: int = 0
+
+    packet_length: ClassVar[int] = 240
+
+
+class TrimmedTradeConfirmationMessage(TrimmedMessage):
+    """Trimmed trade confirmation (MS_TRADE_CONFIRM_TR, 230 bytes)."""
+
+    log_time: int = 0
+    trader_id: int = 0
+    timestamp: int = 0
+    timestamp1: int = 0
+    timestamp2: int = 0
+    response_order_number: int = 0
+    broker_id: str = ""
+    account_number: str = ""
+    buy_sell_indicator: int = 0
+    original_volume: int = 0
+    disclosed_volume: int = 0
+    remaining_volume: int = 0
+    disclosed_volume_remaining: int = 0
+    price: int = 0
+    good_till_date: int = 0
+    fill_number: int = 0
+    fill_quantity: int = 0
+    fill_price: int = 0
+    volume_filled_today: int = 0
+    activity_type: str = ""
+    activity_time: int = 0
+    token_no: int = 0
+    # CONTRACT_DESC_TR (Table 137, 26 bytes) sub-fields.
+    instrument_name: str = ""
+    symbol: str = ""
+    expiry_date: int = 0
+    strike_price: int = 0
+    option_type: str = ""
+    open_close: str = ""
+    book_type: str = ""
+    participant: str = ""
+    pan: str = ""
+    algo_id: int = 0
+    last_activity_reference: int = 0
+
+    packet_length: ClassVar[int] = 230
+
+
+# ---------------------------------------------------------------------------
+# MS_TRADE_INQ_DATA (spec Table 31, 234 bytes, transcodes 5445/5440/5441/2223)
+# ---------------------------------------------------------------------------
+
+#: Trade modification request transcode.
+TRADE_MOD_IN = 5445
+#: Trade cancellation request transcode.
+TRADE_CANCEL_IN = 5440
+#: Trade cancellation response transcode.
+TRADE_CANCEL_OUT = 5441
+#: Trade modification/cancellation error response transcode.
+TRADE_ERROR = 2223
+
+
+class TradeInquiryMessage(MessagePacket):
+    """Trade modification/cancellation request + response (MS_TRADE_INQ_DATA).
+
+    Shared by TRADE_MOD_IN (5445), TRADE_CANCEL_IN (5440),
+    TRADE_CANCEL_OUT (5441) and TRADE_ERROR (2223). Uses the standard 40-byte
+    MESSAGE_HEADER followed by the 194-byte body.
+    """
+
+    token_no: int = 0
+    # CONTRACT_DESC (Table 27, 28 bytes) sub-fields.
+    instrument_name: str = ""
+    symbol: str = ""
+    expiry_date: int = 0
+    strike_price: int = 0
+    option_type: str = ""
+    ca_level: int = 0
+    fill_number: int = 0
+    fill_quantity: int = 0
+    fill_price: int = 0
+    mkt_type: str = ""
+    buy_open_close: str = ""
+    buy_broker_id: str = ""
+    sell_broker_id: str = ""
+    trader_id: int = 0
+    requested_by: str = ""
+    sell_open_close: str = ""
+    buy_account_number: str = ""
+    sell_account_number: str = ""
+    buy_pan: str = ""
+    sell_pan: str = ""
+
+    packet_length: ClassVar[int] = 234
+    transaction_code: ClassVar[int] = TRADE_MOD_IN
+
+
+class TradeCancellationRequestMessage(TradeInquiryMessage):
+    """Trade cancellation request (TRADE_CANCEL_IN 5440)."""
+
+    transaction_code: ClassVar[int] = TRADE_CANCEL_IN
+
+
+class TradeCancellationOutMessage(TradeInquiryMessage):
+    """Trade cancellation response (TRADE_CANCEL_OUT 5441)."""
+
+    transaction_code: ClassVar[int] = TRADE_CANCEL_OUT
+
+
+class TradeErrorResponseMessage(TradeInquiryMessage):
+    """Trade modification/cancellation error (TRADE_ERROR 2223)."""
+
+    transaction_code: ClassVar[int] = TRADE_ERROR
+
+
+# ---------------------------------------------------------------------------
 # PRICE_MOD (spec Table 30, 106 bytes, transcodes 2013/20406)
 # ---------------------------------------------------------------------------
 
@@ -729,6 +1002,11 @@ SUPPORTED_TRANSCODES: dict[int, type[BaseModel]] = {
     2286: TradeCancellationRejectMessage,
     2287: TradeModificationConfirmationMessage,
     2288: TradeModificationRejectMessage,
+    # Trade modification / cancellation (MS_TRADE_INQ_DATA)
+    2223: TradeErrorResponseMessage,
+    5440: TradeCancellationRequestMessage,
+    5441: TradeCancellationOutMessage,
+    5445: TradeInquiryMessage,
     # Message download
     7000: MessageDownloadRequest,
     7011: DownloadHeaderMessage,
@@ -738,4 +1016,23 @@ SUPPORTED_TRANSCODES: dict[int, type[BaseModel]] = {
     7200: BcastMboMbpMessage,
     7202: BcastTickerMessage,
     7208: BcastOnlyMbpMessage,
+}
+
+
+#: Trimmed (pack(2)) transcodes. These packets omit the 40-byte MESSAGE_HEADER
+#: and begin directly with a two-byte TransactionCode, so they are dispatched
+#: through :func:`~.codec.NNFCodec.decode_trimmed`, not the header-based
+#: :meth:`~.codec.NNFCodec.decode`.
+TRIMMED_TRANSCODES: dict[int, type[TrimmedMessage]] = {
+    TRIMMED_BOARD_LOT_IN_TR: TrimmedOrderEntryMessage,
+    TRIMMED_BOARD_LOT_ACK_IN_TR: TrimmedOrderEntryMessage,
+    TRIMMED_ORDER_MOD_IN_TR: TrimmedModCxlMessage,
+    TRIMMED_ORDER_CANCEL_IN_TR: TrimmedModCxlMessage,
+    TRIMMED_ORDER_QUICK_CANCEL_IN_TR: TrimmedModCxlMessage,
+    TRIMMED_ORDER_MOD_ACK_IN_TR: TrimmedModCxlMessage,
+    TRIMMED_ORDER_CANCEL_ACK_IN_TR: TrimmedModCxlMessage,
+    TRIMMED_ORDER_CONFIRMATION_TR: TrimmedOrderResponseMessage,
+    TRIMMED_ORDER_MOD_CONFIRMATION_TR: TrimmedOrderResponseMessage,
+    TRIMMED_ORDER_CXL_CONFIRMATION_TR: TrimmedOrderResponseMessage,
+    TRIMMED_TRADE_CONFIRMATION_TR: TrimmedTradeConfirmationMessage,
 }
