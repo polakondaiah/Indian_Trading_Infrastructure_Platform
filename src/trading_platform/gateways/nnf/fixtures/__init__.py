@@ -8,6 +8,7 @@ the codec, session and adapter offline.
 from __future__ import annotations
 
 from trading_platform.gateways.nnf.protocol.codec import encode
+from trading_platform.gateways.nnf.protocol.framing import build_direct_frame
 from trading_platform.gateways.nnf.protocol.messages import (
     BCAST_HEADER,
     MESSAGE_HEADER,
@@ -21,6 +22,7 @@ from trading_platform.gateways.nnf.protocol.messages import (
     BcastMboMbpMessage,
     BcastOnlyMbpMessage,
     BcastTickerMessage,
+    DownloadDataMessage,
     ErrorResponseMessage,
     HeartbeatMessage,
     MboInfo,
@@ -247,6 +249,28 @@ def build_trade_confirmation() -> TradeConfirmationMessage:
     )
 
 
+def build_download_data_record(payload: bytes | None = None) -> DownloadDataMessage:
+    """A synthetic MESSAGE_RECORD (7021) wrapping ``payload``.
+
+    The payload defaults to the canonical ``order_confirmation`` fixture so the
+    record nests a plausible inner packet (spec: outer 7021 header + inner
+    packet).
+    """
+    inner = payload if payload is not None else encode(build_order_confirmation())
+    return DownloadDataMessage(
+        header=MESSAGE_HEADER(
+            transaction_code=7021,
+            message_length=40 + len(inner),
+        ),
+        payload=inner,
+    )
+
+
+def build_direct_frame_fixture(sequence: int = 3) -> bytes:
+    """A synthetic direct-interface frame wrapping the order confirmation."""
+    return build_direct_frame(encode(build_order_confirmation()), sequence)
+
+
 #: Canonical encoded fixtures keyed by a descriptive name.
 NNF_FIXTURES: dict[str, bytes] = {
     "signon_request": encode(build_signon_request()),
@@ -260,6 +284,8 @@ NNF_FIXTURES: dict[str, bytes] = {
     "signoff_request": encode(build_signoff_request()),
     "heartbeat": encode(build_heartbeat()),
     "download_request": encode(build_download_request()),
+    "download_data_record": encode(build_download_data_record()),
+    "direct_frame": build_direct_frame_fixture(),
     "trade_confirmation": encode(build_trade_confirmation()),
 }
 

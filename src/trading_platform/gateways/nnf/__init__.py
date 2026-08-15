@@ -30,11 +30,19 @@ from trading_platform.gateways.nnf.loopback import (
     LoopbackTransport,
 )
 from trading_platform.gateways.nnf.protocol.codec import NNFCodec, decode, encode
+from trading_platform.gateways.nnf.protocol.framing import (
+    DIRECT_FRAME_HEADER_SIZE,
+    FrameChecksumError,
+    build_direct_frame,
+    compute_checksum,
+    parse_direct_frame,
+)
 from trading_platform.gateways.nnf.protocol.messages import (
     OrderEntryMessage,
     SignOnMessage,
     TradeConfirmationMessage,
 )
+from trading_platform.gateways.nnf.transport import TcpTransport
 
 __all__ = [
     "SignOnMessage",
@@ -48,7 +56,13 @@ __all__ = [
     "OfflineTransport",
     "FakeExchangeServer",
     "LoopbackTransport",
+    "TcpTransport",
     "BroadcastInstrumentConfig",
     "FakeBroadcastServer",
     "LoopbackBroadcastTransport",
+    "DIRECT_FRAME_HEADER_SIZE",
+    "FrameChecksumError",
+    "build_direct_frame",
+    "compute_checksum",
+    "parse_direct_frame",
 ]

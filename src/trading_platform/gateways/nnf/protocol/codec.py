@@ -26,6 +26,7 @@ from trading_platform.gateways.nnf.protocol.messages import (
     BcastMboMbpMessage,
     BcastOnlyMbpMessage,
     BcastTickerMessage,
+    DownloadDataMessage,
     DownloadHeaderMessage,
     DownloadTrailerMessage,
     ErrorResponseMessage,
@@ -1384,7 +1385,6 @@ _HEADER_ONLY_MODELS = (
     InvalidMessageLengthResponseMessage,
 )
 
-
 def _encode_header_only(message: MessagePacket) -> bytes:
     return encode_header(message.build_header())
 
@@ -1393,6 +1393,21 @@ def _decode_header_only(
     raw: bytes, header: MESSAGE_HEADER, model: type[MessagePacket]
 ) -> MessagePacket:
     return model(header=header)
+
+
+#: Outer header for a MESSAGE_RECORD (7021) download data record. The record
+#: is the 40-byte outer MESSAGE_HEADER followed by the inner packet.
+_DOWNLOAD_RECORD_HEADER_SIZE = 40
+
+
+def _encode_download_record(message: DownloadDataMessage) -> bytes:
+    return encode_header(message.build_header()) + message.payload
+
+
+def _decode_download_record(
+    raw: bytes, header: MESSAGE_HEADER
+) -> DownloadDataMessage:
+    return DownloadDataMessage(header=header, payload=raw[_DOWNLOAD_RECORD_HEADER_SIZE:])
 
 
 class NNFCodec:
@@ -1413,6 +1428,8 @@ class NNFCodec:
             return encode_signoff_out(message)
         if isinstance(message, MessageDownloadRequest):
             return encode_download_request(message)
+        if isinstance(message, DownloadDataMessage):
+            return _encode_download_record(message)
         if isinstance(message, TradeInquiryMessage):
             return encode_trade_inquiry(message)
         if isinstance(message, TrimmedMessage):
@@ -1448,6 +1465,8 @@ class NNFCodec:
             return header, decode_signoff_out(raw, header, model)
         if model is MessageDownloadRequest:
             return header, decode_download_request(raw, header, model)
+        if model is DownloadDataMessage:
+            return header, _decode_download_record(raw, header)
         if issubclass(model, TradeInquiryMessage):
             return header, decode_trade_inquiry(raw, header, model)
         if issubclass(model, _HEADER_ONLY_MODELS):

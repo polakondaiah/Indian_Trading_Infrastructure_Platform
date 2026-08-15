@@ -41,6 +41,10 @@ from trading_platform.gateways.nnf.protocol.broadcast import (
     pack_broadcast_envelope,
 )
 from trading_platform.gateways.nnf.protocol.codec import NNFCodec, decode_header
+from trading_platform.gateways.nnf.protocol.framing import (
+    build_direct_frame,
+    read_direct_frame,
+)
 from trading_platform.gateways.nnf.protocol.messages import (
     BCAST_HEADER,
     MESSAGE_HEADER,
@@ -56,6 +60,9 @@ from trading_platform.gateways.nnf.protocol.messages import (
     BcastMboMbpMessage,
     BcastOnlyMbpMessage,
     BcastTickerMessage,
+    DownloadDataMessage,
+    DownloadHeaderMessage,
+    DownloadTrailerMessage,
     HeartbeatMessage,
     MboInfo,
     MbpInfo,
@@ -155,12 +162,27 @@ class FakeExchangeServer:
     #: Optional explicit fill sizes for auto-fill (e.g. ``[40, 35]``). When
     #: empty the whole remaining volume fills in one trade.
     fill_chunks: list[int] = field(default_factory=list)
+    #: When enabled every frame on the wire is wrapped in the 22-byte
+    #: direct-interface transport header (Length + Sequence + MD5) and the
+    #: server keeps a message history so DOWNLOAD_REQUEST (7000) can replay
+    #: missed frames (spec Chapter 11 / Chapter 3).
+    direct_framing: bool = False
+    #: Number of outbound frames to silently drop (simulates a lost packet on
+    #: the wire). Dropped frames are still recorded in the message history so
+    #: a DOWNLOAD_REQUEST can recover them; only the socket write is skipped.
+    drop_frames: int = 0
     _server: asyncio.Server | None = field(default=None, repr=False)
     _orders: dict[int, _OrderState] = field(default_factory=dict, repr=False)
     _writers: dict[int, asyncio.StreamWriter] = field(default_factory=dict, repr=False)
     _next_order_number: int = field(default=1, repr=False)
     _connections: int = field(default=0, repr=False)
     _next_fill_number: int = field(default=1, repr=False)
+    #: Outbound sequence number for direct-interface framing.
+    _next_direct_sequence: int = field(default=1, repr=False)
+    #: (sequence, message_data) history for DOWNLOAD_REQUEST replay.
+    _message_history: list[tuple[int, bytes]] = field(
+        default_factory=list, repr=False
+    )
 
     @property
     def bound_port(self) -> int:
@@ -197,19 +219,30 @@ class FakeExchangeServer:
         try:
             while True:
                 try:
-                    packet, is_trimmed = await read_any_frame(reader)
-                except (ConnectionError, asyncio.IncompleteReadError, EOFError):
+                    if self.direct_framing:
+                        packet = await self._read_direct_packet(reader)
+                    else:
+                        packet, _is_trimmed = await read_any_frame(reader)
+                except (
+                    ConnectionError,
+                    asyncio.IncompleteReadError,
+                    EOFError,
+                ):
                     break
-                if is_trimmed:
-                    transcode, message = codec.decode_trimmed(packet)
-                    response = self._dispatch(transcode, message, signed_on)
-                else:
-                    header, decoded = codec.decode(packet)
-                    transcode = header.transaction_code
-                    response = self._dispatch(transcode, decoded, signed_on)
+                transcode, message = self._decode_packet(packet)
+                if transcode == 7000:
+                    responses = self._download_response(message)
+                    for response in responses:
+                        await self._write_packet(
+                            writer,
+                            codec.encode(response),
+                            sequence=0,
+                            record_history=False,
+                        )
+                    continue
+                response = self._dispatch(transcode, message, signed_on)
                 if response is not None:
-                    writer.write(codec.encode(response))
-                    await writer.drain()
+                    await self._write_packet(writer, codec.encode(response))
                     if isinstance(
                         response, (OrderConfirmationMessage, TrimmedOrderResponseMessage)
                     ):
@@ -224,6 +257,88 @@ class FakeExchangeServer:
             writer.close()
             with contextlib.suppress(ConnectionError, RuntimeError):
                 await writer.wait_closed()
+
+    async def _read_direct_packet(self, reader: asyncio.StreamReader) -> bytes:
+        """Read one direct-interface frame and return its message data."""
+        _sequence, message_data = await read_direct_frame(reader)
+        return message_data
+
+    def _decode_packet(self, packet: bytes) -> tuple[int, object]:
+        """Decode a packet, dispatching trimmed vs header-framed content."""
+        if len(packet) >= 2 and struct.unpack(">h", packet[:2])[0] in TRIMMED_TRANSCODES:
+            transcode, message = codec.decode_trimmed(packet)
+            return transcode, message
+        header, decoded = codec.decode(packet)
+        return header.transaction_code, decoded
+
+    async def _write_packet(
+        self,
+        writer: asyncio.StreamWriter,
+        packet: bytes,
+        *,
+        sequence: int | None = None,
+        record_history: bool = True,
+    ) -> None:
+        """Send a response, wrapping it in the direct-interface header if needed.
+
+        ``sequence`` overrides the automatic incrementing outbound sequence
+        (used by download stream records, which are replays and must not advance
+        the counter that drives client gap detection). ``record_history``
+        controls whether the frame is added to the retransmission history.
+        """
+        if self.direct_framing:
+            seq = sequence if sequence is not None else self._next_direct_sequence
+            if sequence is None:
+                self._next_direct_sequence += 1
+            if record_history:
+                self._message_history.append((seq, packet))
+            if self.drop_frames > 0 and record_history:
+                self.drop_frames -= 1
+                await writer.drain()
+                return
+            writer.write(build_direct_frame(packet, seq))
+        else:
+            if self.drop_frames > 0 and record_history:
+                self.drop_frames -= 1
+                await writer.drain()
+                return
+            writer.write(packet)
+        await writer.drain()
+
+    def _download_response(
+        self, message: object
+    ) -> list[object]:
+        """Build the MESSAGE_RECORD stream for a DOWNLOAD_REQUEST (7000).
+
+        Returns a HEADER_RECORD (7011), one MESSAGE_RECORD (7021) per message
+        in history whose sequence is greater than the requested sequence
+        number, and a TRAILER_RECORD (7031). When the requested sequence is
+        zero the whole history is replayed.
+        """
+        requested = getattr(message, "sequence_number", 0)
+        requested = max(0, int(requested))
+        records: list[object] = [
+            DownloadHeaderMessage(
+                header=MESSAGE_HEADER(transaction_code=7011, message_length=40)
+            )
+        ]
+        for sequence, packet in self._message_history:
+            if sequence <= requested:
+                continue
+            records.append(
+                DownloadDataMessage(
+                    header=MESSAGE_HEADER(
+                        transaction_code=7021, message_length=40 + len(packet)
+                    ),
+                    payload=packet,
+                )
+            )
+        records.append(
+            DownloadTrailerMessage(
+                header=MESSAGE_HEADER(transaction_code=7031, message_length=40)
+            )
+        )
+        return records
 
     def _dispatch(
         self, transcode: int, message: object, signed_on: bool
@@ -599,8 +714,7 @@ class FakeExchangeServer:
             last_activity_reference=0,
         )
         self._next_fill_number += 1
-        writer.write(codec.encode(message))
-        await writer.drain()
+        await self._write_packet(writer, codec.encode(message))
 
     async def _push_trimmed_fill(
         self,
@@ -645,8 +759,7 @@ class FakeExchangeServer:
             last_activity_reference=0,
         )
         self._next_fill_number += 1
-        writer.write(codec.encode(message))
-        await writer.drain()
+        await self._write_packet(writer, codec.encode(message))
 
     # ------------------------------------------------------------ inspection
 

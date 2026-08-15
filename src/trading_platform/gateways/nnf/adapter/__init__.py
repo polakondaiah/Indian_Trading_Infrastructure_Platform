@@ -33,6 +33,10 @@ from trading_platform.gateways.nnf.loopback import LoopbackTransport
 from trading_platform.gateways.nnf.protocol.codec import decode, encode
 from trading_platform.gateways.nnf.protocol.messages import (
     MESSAGE_HEADER,
+    DownloadDataMessage,
+    DownloadHeaderMessage,
+    DownloadTrailerMessage,
+    MessageDownloadRequest,
     OrderCancellationConfirmationMessage,
     OrderCancellationRejectMessage,
     OrderConfirmationMessage,
@@ -48,6 +52,7 @@ from trading_platform.gateways.nnf.protocol.validation import (
     map_order_modification,
     map_trade_confirmation,
 )
+from trading_platform.gateways.nnf.transport import TcpTransport
 
 
 @dataclass
@@ -70,6 +75,11 @@ class OfflineTransport:
 #: any waiter on the response queue.
 _PUMP_STOP: object = object()
 
+#: Socket-based transports that drive the pump and the request/response flow.
+#: :class:`LoopbackTransport` talks to the fake exchange; :class:`TcpTransport`
+#: is the real direct-interface socket. Both speak the same async surface.
+_SOCKET_TRANSPORTS = (LoopbackTransport, TcpTransport)
+
 
 class NNFAdapter(ExecutionGateway):
     """ExecutionGateway implemented over the NNF protocol codec.
@@ -84,7 +94,7 @@ class NNFAdapter(ExecutionGateway):
         user_id: int = 10001,
         password: str = "",
         broker_id: str = "BR001",
-        transport: OfflineTransport | LoopbackTransport | None = None,
+        transport: OfflineTransport | LoopbackTransport | TcpTransport | None = None,
         on_execution: Callable[[Execution], Awaitable[object]] | None = None,
     ) -> None:
         self._user_id = user_id
@@ -101,6 +111,8 @@ class NNFAdapter(ExecutionGateway):
             asyncio.Queue()
         )
         self._pump_task: asyncio.Task[None] | None = None
+        #: Next expected direct-interface sequence number (gap detection).
+        self._expected_sequence = 1
 
     def set_execution_handler(
         self, handler: Callable[[Execution], Awaitable[object]]
@@ -127,7 +139,7 @@ class NNFAdapter(ExecutionGateway):
             broker_id=self._broker_id,
         )
         await self._transport.send(encode(signon))
-        if isinstance(self._transport, LoopbackTransport):
+        if isinstance(self._transport, _SOCKET_TRANSPORTS):
             self._pump_task = asyncio.create_task(self._pump())
             try:
                 await self._await_response(2301)
@@ -138,7 +150,7 @@ class NNFAdapter(ExecutionGateway):
 
     async def disconnect(self) -> None:
         self._session_active = False
-        if isinstance(self._transport, LoopbackTransport):
+        if isinstance(self._transport, _SOCKET_TRANSPORTS):
             await self._stop_pump()
             await self._transport.close()
 
@@ -150,7 +162,7 @@ class NNFAdapter(ExecutionGateway):
         if not self._session_active:
             raise RuntimeError("NNF session is not established")
         order_entry = map_order_entry(request)
-        if isinstance(self._transport, LoopbackTransport):
+        if isinstance(self._transport, _SOCKET_TRANSPORTS):
             return await self._submit_loopback(request, order_entry)
         order_number = self._next_number
         self._next_number += 1
@@ -179,7 +191,7 @@ class NNFAdapter(ExecutionGateway):
         order_number = self._resolve_order_number(order_id)
         if order_number is None:
             raise ValueError(f"unknown order id: {order_id}")
-        if isinstance(self._transport, LoopbackTransport):
+        if isinstance(self._transport, _SOCKET_TRANSPORTS):
             request = self._request_for(order_id)
             message = map_order_cancellation(
                 request, order_number=order_number
@@ -201,7 +213,7 @@ class NNFAdapter(ExecutionGateway):
         order_number = self._resolve_order_number(order_id)
         if order_number is None:
             raise ValueError(f"unknown order id: {order_id}")
-        if isinstance(self._transport, LoopbackTransport):
+        if isinstance(self._transport, _SOCKET_TRANSPORTS):
             request = self._request_for(order_id)
             modified_request = request.model_copy(
                 update={
@@ -236,12 +248,34 @@ class NNFAdapter(ExecutionGateway):
 
         Trade confirmations (unsolicited fills) are converted to domain
         Executions and delivered to ``on_execution``. Heartbeat echoes are
-        dropped. Every other frame is queued for a request/response call.
+        dropped. Message download records (7011/7021/7031) are queued for the
+        retransmission consumer (:meth:`retransmit`) to process. Every other
+        frame is queued for a request/response call.
+
+        With a sequence-carrying transport (:class:`~.TcpTransport`) a gap in
+        the inbound sequence is detected and automatically recovered: the
+        DOWNLOAD_REQUEST stream is read inline from the transport before the
+        triggering frame is processed.
         """
         try:
             while True:
                 raw = await self._transport.receive()
                 header, message = decode(raw)
+                # Download stream records use a reserved sequence (0) and must
+                # not be fed into the gap-detection watermark.
+                if isinstance(message, DownloadDataMessage):
+                    await self._pending.put((header, message))
+                    continue
+                if isinstance(message, (DownloadHeaderMessage, DownloadTrailerMessage)):
+                    await self._pending.put((header, message))
+                    continue
+                if (
+                    isinstance(self._transport, TcpTransport)
+                    and await self._recover_if_gap()
+                ):
+                    # A gap was recovered and the replay stream already
+                    # delivered the triggering frame; skip re-dispatching it.
+                    continue
                 if isinstance(message, TradeConfirmationMessage):
                     await self._dispatch_fill(header, message)
                 elif header.transaction_code == 23506:
@@ -252,6 +286,118 @@ class NNFAdapter(ExecutionGateway):
             pass
         finally:
             self._pending.put_nowait(_PUMP_STOP)
+
+    async def _recover_if_gap(self) -> bool:
+        """Detect a direct-interface sequence gap and recover the missed range.
+
+        The direct-interface sequence increments by one for every message the
+        exchange sends. When a frame arrives whose sequence is greater than the
+        next expected one, the missed messages are requested via
+        DOWNLOAD_REQUEST and dispatched through :meth:`_dispatch_recovered`.
+        The download stream is read directly from the transport (the pump is
+        the sole reader), not from the shared response queue.
+
+        Returns ``True`` when a gap was recovered; the pump must then skip the
+        triggering frame because the replay stream already delivered it.
+        """
+        assert isinstance(self._transport, TcpTransport)
+        sequence = self._transport.last_received_sequence
+        if sequence is None:
+            return False
+        if sequence <= self._expected_sequence:
+            # In order: advance the watermark past the frame just received.
+            self._expected_sequence = sequence + 1
+            return False
+        # Gap detected: sequences ``expected..sequence`` are missing or the
+        # exchange is replaying them now. Request everything from the next
+        # expected one; the exchange replies with HEADER_RECORD (7011),
+        # MESSAGE_RECORD (7021) per missed message and TRAILER_RECORD (7031).
+        # Dispatch each recovered inner packet, then advance the watermark past
+        # the triggering frame (already delivered by the replay stream).
+        request = MessageDownloadRequest(
+            header=MESSAGE_HEADER(
+                transaction_code=7000,
+                message_length=48,
+                alpha_char="\x01 ",
+            ),
+            sequence_number=max(0, self._expected_sequence - 1),
+        )
+        await self._transport.send(encode(request))
+        while True:
+            raw = await self._transport.receive()
+            header, message = decode(raw)
+            if isinstance(message, DownloadTrailerMessage):
+                break
+            if isinstance(message, DownloadDataMessage):
+                await self._dispatch_recovered(message.payload)
+            # HEADER_RECORD (7011) and any unrelated frames are skipped.
+        self._expected_sequence = sequence + 1
+        return True
+
+    async def _dispatch_recovered(self, payload: bytes) -> None:
+        """Process one recovered MESSAGE_RECORD (7021) inner packet.
+
+        The inner packet is decoded and handled as if it had just arrived on
+        the wire: fills are dispatched, heartbeat echoes dropped, everything
+        else queued for a request/response call.
+        """
+        if not payload:
+            return
+        inner_header, inner_message = decode(payload)
+        if isinstance(inner_message, TradeConfirmationMessage):
+            await self._dispatch_fill(inner_header, inner_message)
+        elif inner_header.transaction_code == 23506:
+            return
+        else:
+            await self._pending.put((inner_header, inner_message))
+
+    async def retransmit(self, sequence: int = 0) -> int:
+        """Request a message download and replay missed frames.
+
+        Sends DOWNLOAD_REQUEST (7000) for ``sequence`` (0 = from the start of
+        the trading day). The exchange answers with a HEADER_RECORD (7011), one
+        MESSAGE_RECORD (7021) per missed message and a TRAILER_RECORD (7031).
+        Recovered inner packets are dispatched through the normal pump path.
+        Returns the number of recovered messages (excluding framing records).
+        """
+        if not isinstance(self._transport, _SOCKET_TRANSPORTS):
+            raise RuntimeError("retransmission requires a socket transport")
+        request = MessageDownloadRequest(
+            header=MESSAGE_HEADER(
+                transaction_code=7000,
+                message_length=48,
+                alpha_char="\x01 ",
+            ),
+            sequence_number=sequence,
+        )
+        await self._transport.send(encode(request))
+        payloads = await self._await_download_payloads()
+        for payload in payloads:
+            await self._dispatch_recovered(payload)
+        return len(payloads)
+
+    async def _await_download_payloads(self) -> list[bytes]:
+        """Consume the download stream and return the recovered inner packets.
+
+        Reads queued download records until the TRAILER_RECORD (7031) arrives.
+        The wrapped payload of each MESSAGE_RECORD (7021) is collected; unrelated
+        frames are put back so a request/response caller can still pick them up.
+        """
+        payloads: list[bytes] = []
+        while True:
+            item = await self._pending.get()
+            if item is _PUMP_STOP:
+                raise ConnectionError("NNF session is closed")
+            if not isinstance(item, tuple):
+                raise ConnectionError("unexpected queue item")
+            _header, message = item
+            if isinstance(message, DownloadTrailerMessage):
+                return payloads
+            if isinstance(message, DownloadDataMessage):
+                payloads.append(message.payload)
+            else:
+                await self._pending.put(item)
+                await asyncio.sleep(0)
 
     async def _dispatch_fill(
         self, header: MESSAGE_HEADER, message: TradeConfirmationMessage

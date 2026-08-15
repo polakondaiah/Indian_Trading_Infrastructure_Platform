@@ -705,10 +705,24 @@ class DownloadHeaderMessage(MessagePacket):
 
 
 class DownloadDataMessage(MessagePacket):
-    """Message download data record (MESSAGE_RECORD 7021)."""
+    """Message download data record (MESSAGE_RECORD 7021).
 
-    packet_length: ClassVar[int] = 40
+    Per spec the record wraps one trader-specific message: the outer
+    MESSAGE_HEADER (7021) is followed by the inner packet (its own
+    MESSAGE_HEADER plus body). ``payload`` holds those raw inner bytes.
+    """
+
+    payload: bytes = b""
+
     transaction_code: ClassVar[int] = 7021
+
+    def build_header(self, message_length: int | None = None) -> MESSAGE_HEADER:
+        return self.header.model_copy(
+            update={
+                "message_length": message_length
+                or (40 + len(self.payload))
+            }
+        )
 
 
 class DownloadTrailerMessage(MessagePacket):
