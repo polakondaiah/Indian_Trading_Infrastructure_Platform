@@ -15,7 +15,11 @@ from collections.abc import Callable
 
 from trading_platform.api.context import AppContext, set_context
 from trading_platform.config import Settings
-from trading_platform.domain.enums import ExecutionAlgorithmType
+from trading_platform.domain.enums import (
+    Exchange,
+    ExecutionAlgorithmType,
+    InstrumentType,
+)
 from trading_platform.domain.events import PositionUpdated
 from trading_platform.domain.models import Position
 from trading_platform.execution.algorithms import build_algorithm
@@ -27,6 +31,7 @@ from trading_platform.gateways.nnf import (
     NNFAdapter,
 )
 from trading_platform.gateways.paper import PaperTradingGateway, SimulationConfig
+from trading_platform.gateways.router import OrderRouter, Route
 from trading_platform.infrastructure.database import (
     init_db,
     make_engine,
@@ -179,6 +184,77 @@ def build_context(
         gateway,
         lambda oms: gateway.set_execution_handler(oms.on_execution),
     )
+    set_context(context)
+    return context
+
+
+async def build_router_context(
+    settings: Settings,
+    market_data: MarketDataProvider | None = None,
+) -> AppContext:
+    """Compose the app context over multiple gateways via an :class:`OrderRouter`.
+
+    Routes NSE/NSE_FUTURES orders to the loopback NNF adapter and every other
+    order to the paper gateway. Demonstrates the multi-gateway routing layer
+    end to end: the OMS still talks to a single ``ExecutionGateway`` (the
+    router) while individual orders flow to the correct backend.
+    """
+    paper = PaperTradingGateway(
+        SimulationConfig(
+            ack_latency_ms=settings.ack_latency_ms,
+            fill_latency_ms=settings.fill_latency_ms,
+            partial_fill_probability=settings.partial_fill_probability,
+            rejection_probability=settings.rejection_probability,
+            market_price=settings.market_price,
+            seed=settings.sim_seed,
+        ),
+        market_data=market_data,
+    )
+    server = FakeExchangeServer()
+    transport: LoopbackTransport | None = None
+    adapter: NNFAdapter | None = None
+    try:
+        await server.start()
+        transport = LoopbackTransport(port=server.bound_port)
+        await transport.connect()
+        adapter = NNFAdapter(
+            transport=transport,
+            user_id=settings.nnf_user_id,
+            password=settings.nnf_password,
+            broker_id=settings.nnf_broker_id,
+        )
+        await adapter.connect()
+        server.auto_fill = settings.nnf_auto_fill
+    except BaseException:
+        await _teardown_partial(server, transport, adapter)
+        raise
+
+    router = OrderRouter()
+    router.add_route(Route(
+        name="nnf",
+        gateway=adapter,
+        exchanges={Exchange.NSE},
+        instrument_types={InstrumentType.FUTURES},
+    ))
+    router.add_default("paper", paper)
+
+    try:
+        context = _compose_app_context(
+            settings,
+            market_data,
+            router,
+            lambda oms: router.set_execution_handler(oms.on_execution),
+            {
+                "nnf_server": server,
+                "nnf_transport": transport,
+                "nnf_adapter": adapter,
+                "order_router": router,
+            },
+        )
+    except BaseException:
+        await _teardown_partial(server, transport, adapter)
+        raise
+
     set_context(context)
     return context
 

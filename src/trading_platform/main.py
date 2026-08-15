@@ -17,6 +17,7 @@ from trading_platform.application.market_service import (
 from trading_platform.application.services import (
     build_context,
     build_nnf_context,
+    build_router_context,
     shutdown_nnf_resources,
 )
 from trading_platform.config import settings
@@ -33,6 +34,8 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         provider = build_market_provider(settings)
         if settings.gateway_backend == "nnf_loopback":
             context = await build_nnf_context(settings, market_data=provider)
+        elif settings.gateway_backend == "nnf_router":
+            context = await build_router_context(settings, market_data=provider)
         else:
             context = build_context(settings, market_data=provider)
         context.extra["market_data"] = provider

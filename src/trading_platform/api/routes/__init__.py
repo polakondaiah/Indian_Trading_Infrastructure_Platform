@@ -223,6 +223,7 @@ def _serialize_trade(trade: Trade) -> dict:
         "order_id": trade.order_id,
         "execution_id": trade.execution_id,
         "symbol": trade.symbol,
+        "exchange": trade.exchange.value,
         "side": trade.side.value,
         "quantity": trade.quantity,
         "price": str(trade.price),

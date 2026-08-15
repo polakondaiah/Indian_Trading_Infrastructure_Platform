@@ -26,7 +26,10 @@ class Settings(BaseSettings):
     market_price: Decimal = Decimal("100")
     sim_seed: int | None = 42
 
-    # Execution gateway backend: "paper" (default) or "nnf_loopback".
+    # Execution gateway backend:
+    #   "paper" (default)        - paper simulation for all orders
+    #   "nnf_loopback"           - loopback NNF adapter for all orders
+    #   "nnf_router"             - OrderRouter: NSE futures -> NNF, else paper
     gateway_backend: str = "paper"
 
     # NNF loopback demo credentials/config (local demo only, no live NSE).
