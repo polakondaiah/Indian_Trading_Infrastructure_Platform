@@ -34,3 +34,9 @@ def get_context() -> AppContext:
     if _context is None:
         raise RuntimeError("application context is not initialised")
     return _context
+
+
+def reset_context() -> None:
+    """Clear the application context (app shutdown / test isolation)."""
+    global _context
+    _context = None

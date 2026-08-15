@@ -9,12 +9,16 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from trading_platform.api import routes, websocket
-from trading_platform.api.context import get_context
+from trading_platform.api.context import AppContext, get_context
 from trading_platform.application.market_service import (
     build_market_provider,
     run_market_loop,
 )
-from trading_platform.application.services import build_context
+from trading_platform.application.services import (
+    build_context,
+    build_nnf_context,
+    shutdown_nnf_resources,
+)
 from trading_platform.config import settings
 
 
@@ -22,11 +26,15 @@ from trading_platform.config import settings
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     # Build once; tests may pre-inject a context via set_context.
     market_task: asyncio.Task[None] | None = None
+    context: AppContext | None = None
     try:
         get_context()
     except RuntimeError:
         provider = build_market_provider(settings)
-        context = build_context(settings, market_data=provider)
+        if settings.gateway_backend == "nnf_loopback":
+            context = await build_nnf_context(settings, market_data=provider)
+        else:
+            context = build_context(settings, market_data=provider)
         context.extra["market_data"] = provider
         market_task = asyncio.create_task(run_market_loop(context, provider))
 
@@ -36,6 +44,10 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     finally:
         if market_task is not None:
             market_task.cancel()
+        # Tear down NNF resources owned by the context (adapter -> transport
+        # -> server) so no background task outlives the app lifespan.
+        if context is not None and "nnf_adapter" in context.extra:
+            await shutdown_nnf_resources(context)
 
 
 def create_app() -> FastAPI:

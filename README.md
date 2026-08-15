@@ -134,10 +134,41 @@ curl -X POST http://localhost:8000/api/orders \
        "side":"BUY","order_type":"MARKET","quantity":100,"price":null}'
 ```
 
+### Running against the NNF loopback gateway (Phase 4 wiring)
+
+The execution gateway is selected with `TRADING_GATEWAY_BACKEND` (default
+`paper`). Set it to `nnf_loopback` to run the whole app over the offline NNF
+loopback stack instead:
+
+```bash
+TRADING_GATEWAY_BACKEND=nnf_loopback uvicorn trading_platform.main:app --reload
+```
+
+The lifespan then composes the app context over the NNF adapter: it starts the
+`FakeExchangeServer`, connects a real asyncio TCP `LoopbackTransport` to it,
+signs on the `NNFAdapter` (2300/2301 handshake), and registers the OMS as the
+adapter's public execution handler. NNF demo credentials are local settings
+only (`TRADING_NNF_USER_ID`, `TRADING_NNF_BROKER_ID`, `TRADING_NNF_PASSWORD`)
+and are never used against live NSE. `TRADING_NNF_AUTO_FILL=true` (the default)
+makes the loopback exchange push unsolicited 2222 trade confirmations after
+each order confirmation, so the full path is observable:
+
+```
+REST /api/orders -> OMS -> NNFAdapter -> LoopbackTransport -> FakeExchangeServer
+  -> 2073 order confirmation -> 2222 TRADE_CONFIRMATION (unsolicited fill)
+  -> adapter on_execution -> OMS FILLED -> trade + execution persisted
+  -> position updated -> PositionUpdated WebSocket event
+```
+
+Order ids come back as `NNF-0000000001`, ... from the loopback exchange. On app
+shutdown the lifespan tears the NNF stack down in ownership order: adapter
+sign-off (background pump cancelled), transport closed, exchange server
+stopped. The paper gateway remains the default; existing tests are unchanged.
+
 ## Tests, lint, types
 
 ```bash
-pytest -q                 # 183 tests
+pytest -q                 # 255 tests
 ruff check src tests
 mypy src
 cd frontend && npm run build   # tsc --noEmit + vite build
@@ -154,7 +185,7 @@ cd frontend && npm run build   # tsc --noEmit + vite build
    wiring with a PAPER-001 dev seed, a React + TypeScript + Vite trading
    terminal, and an offline NNF protocol foundation (message header, sign-on,
    order-entry codec, spec-derived synthetic fixtures, offline adapter).
-3. **Phase 3 (current):** full offline NNF protocol layer built from the NSE
+3. **Phase 3 (complete):** full offline NNF protocol layer built from the NSE
    NNF v9.49 specification: complete 316-byte MS_OE_REQUEST field map with
    layout invariants, codec for the full response/confirmation message set
    (order confirmations, modification/cancellation and their rejections,
@@ -164,10 +195,17 @@ cd frontend && npm run build   # tsc --noEmit + vite build
    transport over a real asyncio TCP loopback (127.0.0.1, ephemeral port)
    with length-based framing and partial-read handling, and a NNF adapter that
    completes the sign-on handshake and awaits exchange confirmations. The OMS
-   drives this adapter unchanged as a normal `ExecutionGateway`.
-4. **Phase 4:** live broker/exchange gateways (NNF over a real socket),
-   Redis-backed event bus, order routing, FIX/NNF reconnection handling, more
-   algorithm families (VWAP, Iceberg), advanced risk controls.
+   drives this adapter unchanged as a normal `ExecutionGateway`. The Phase 3
+   extension adds the full unsolicited trade-confirmation family (2222/2212/
+   2282/2286/2287/2288, 296-byte MS_TRADE_CONFIRM) with auto-fill from the
+   loopback exchange, so fills flow through the adapter's background reader to
+   `on_execution` and the OMS records trades and updates positions unchanged.
+4. **Phase 4 (in progress):** the offline NNF loopback gateway is wired into
+   the running FastAPI/WebSocket terminal behind `TRADING_GATEWAY_BACKEND=
+   nnf_loopback` (paper remains the default) — see "Running against the NNF
+   loopback gateway" above. Remaining: live broker/exchange gateways (NNF over
+   a real socket), Redis-backed event bus, order routing, FIX/NNF reconnection
+   handling, more algorithm families (VWAP, Iceberg), advanced risk controls.
 
 ## NNF protocol coverage (Phase 3)
 

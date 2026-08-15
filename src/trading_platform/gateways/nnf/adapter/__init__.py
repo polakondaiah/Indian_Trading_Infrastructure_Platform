@@ -102,6 +102,12 @@ class NNFAdapter(ExecutionGateway):
         )
         self._pump_task: asyncio.Task[None] | None = None
 
+    def set_execution_handler(
+        self, handler: Callable[[Execution], Awaitable[object]]
+    ) -> None:
+        """Register the callback that receives unsolicited trade executions."""
+        self._on_execution = handler
+
     async def connect(self) -> None:
         """Establish an NNF session.
 

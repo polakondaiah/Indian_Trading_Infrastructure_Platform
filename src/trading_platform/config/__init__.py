@@ -25,5 +25,14 @@ class Settings(BaseSettings):
     market_price: Decimal = Decimal("100")
     sim_seed: int | None = 42
 
+    # Execution gateway backend: "paper" (default) or "nnf_loopback".
+    gateway_backend: str = "paper"
+
+    # NNF loopback demo credentials/config (local demo only, no live NSE).
+    nnf_user_id: int = 10001
+    nnf_broker_id: str = "BR001"
+    nnf_password: str = "Neat@FO1"
+    nnf_auto_fill: bool = True
+
 
 settings = Settings()

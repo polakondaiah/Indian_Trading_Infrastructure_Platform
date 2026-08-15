@@ -205,6 +205,12 @@ class PaperTradingGateway(ExecutionGateway):
         self._tasks: set[asyncio.Task] = set()
         self._sequence = 0
 
+    def set_execution_handler(
+        self, handler: Callable[[Execution], Awaitable[object]]
+    ) -> None:
+        """Register the callback that receives simulated fills."""
+        self._on_execution = handler
+
     async def submit_order(self, request: OrderRequest) -> str:
         plan = await self._plan(request)
         if plan.rejected:

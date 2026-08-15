@@ -20,6 +20,12 @@ from trading_platform.domain.events import PositionUpdated
 from trading_platform.domain.models import Position
 from trading_platform.execution.algorithms import build_algorithm
 from trading_platform.execution.services import ExecutionEngine
+from trading_platform.gateways.base import ExecutionGateway
+from trading_platform.gateways.nnf import (
+    FakeExchangeServer,
+    LoopbackTransport,
+    NNFAdapter,
+)
 from trading_platform.gateways.paper import PaperTradingGateway, SimulationConfig
 from trading_platform.infrastructure.database import (
     init_db,
@@ -79,10 +85,19 @@ def _position_publisher(
     return publish
 
 
-def build_context(
+def _compose_app_context(
     settings: Settings,
-    market_data: MarketDataProvider | None = None,
+    market_data: MarketDataProvider | None,
+    gateway: ExecutionGateway,
+    wire_execution: Callable[[OMS], None],
+    resources: dict[str, object] | None = None,
 ) -> AppContext:
+    """Build the shared OMS/repository/execution wiring around a gateway.
+
+    ``wire_execution`` connects the gateway's execution callback to the OMS
+    once the OMS exists; ``resources`` are extra lifecycle handles stored on
+    the context (e.g. the NNF loopback server/transport) for teardown.
+    """
     event_bus = EventBus()
 
     if settings.use_persistent_storage:
@@ -105,18 +120,6 @@ def build_context(
 
     position_engine = PositionEngine(positions, on_update=_position_publisher(event_bus))
 
-    gateway = PaperTradingGateway(
-        SimulationConfig(
-            ack_latency_ms=settings.ack_latency_ms,
-            fill_latency_ms=settings.fill_latency_ms,
-            partial_fill_probability=settings.partial_fill_probability,
-            rejection_probability=settings.rejection_probability,
-            market_price=settings.market_price,
-            seed=settings.sim_seed,
-        ),
-        market_data=market_data,
-    )
-
     oms = OMS(
         orders=orders,
         order_events=order_events,
@@ -128,7 +131,7 @@ def build_context(
         event_bus=event_bus,
         position_engine=position_engine,
     )
-    gateway._on_execution = oms.on_execution
+    wire_execution(oms)
 
     execution_engine = ExecutionEngine(
         oms,
@@ -136,11 +139,122 @@ def build_context(
         market_data=market_data,
     )
 
-    context = AppContext(
+    extra: dict[str, object] = {"session": session, "market_data": market_data}
+    if resources is not None:
+        extra.update(resources)
+
+    return AppContext(
         oms=oms,
         position_engine=position_engine,
         execution_engine=execution_engine,
-        extra={"session": session, "market_data": market_data},
+        extra=extra,
+    )
+
+
+def build_context(
+    settings: Settings,
+    market_data: MarketDataProvider | None = None,
+) -> AppContext:
+    gateway = PaperTradingGateway(
+        SimulationConfig(
+            ack_latency_ms=settings.ack_latency_ms,
+            fill_latency_ms=settings.fill_latency_ms,
+            partial_fill_probability=settings.partial_fill_probability,
+            rejection_probability=settings.rejection_probability,
+            market_price=settings.market_price,
+            seed=settings.sim_seed,
+        ),
+        market_data=market_data,
+    )
+    context = _compose_app_context(
+        settings,
+        market_data,
+        gateway,
+        lambda oms: gateway.set_execution_handler(oms.on_execution),
     )
     set_context(context)
     return context
+
+
+async def build_nnf_context(
+    settings: Settings,
+    market_data: MarketDataProvider | None = None,
+) -> AppContext:
+    """Compose the app context over the loopback NNF gateway.
+
+    Startup order is failure-safe: start the FakeExchangeServer, connect the
+    LoopbackTransport, sign on the NNFAdapter, then build the shared context
+    and register the public execution handler. Any partially-started resource
+    is torn down before re-raising.
+    """
+    server = FakeExchangeServer()
+    transport: LoopbackTransport | None = None
+    adapter: NNFAdapter | None = None
+    try:
+        await server.start()
+        transport = LoopbackTransport(port=server.bound_port)
+        await transport.connect()
+        adapter = NNFAdapter(
+            transport=transport,
+            user_id=settings.nnf_user_id,
+            password=settings.nnf_password,
+            broker_id=settings.nnf_broker_id,
+        )
+        await adapter.connect()
+        server.auto_fill = settings.nnf_auto_fill
+    except BaseException:
+        await _teardown_partial(server, transport, adapter)
+        raise
+
+    try:
+        context = _compose_app_context(
+            settings,
+            market_data,
+            adapter,
+            lambda oms: adapter.set_execution_handler(oms.on_execution),
+            {
+                "nnf_server": server,
+                "nnf_transport": transport,
+                "nnf_adapter": adapter,
+            },
+        )
+    except BaseException:
+        await _teardown_partial(server, transport, adapter)
+        raise
+
+    set_context(context)
+    return context
+
+
+async def shutdown_nnf_resources(context: AppContext) -> None:
+    """Gracefully stop the loopback NNF resources owned by the context.
+
+    Ownership order: disconnect/sign-off the adapter (which cancels its
+    background pump and closes the loopback transport), then close the
+    transport (idempotent) and finally stop the FakeExchangeServer.
+    """
+    adapter = context.extra.get("nnf_adapter")
+    transport = context.extra.get("nnf_transport")
+    server = context.extra.get("nnf_server")
+    if adapter is not None:
+        await adapter.disconnect()
+    if transport is not None:
+        await transport.close()
+    if server is not None:
+        await server.close()
+
+
+async def _teardown_partial(
+    server: FakeExchangeServer,
+    transport: LoopbackTransport | None,
+    adapter: NNFAdapter | None,
+) -> None:
+    """Tear down whatever was started during a failed NNF startup."""
+    if adapter is not None:
+        with contextlib.suppress(Exception):
+            await adapter.disconnect()
+    if transport is not None:
+        with contextlib.suppress(Exception):
+            await transport.close()
+    with contextlib.suppress(Exception):
+        await server.close()
