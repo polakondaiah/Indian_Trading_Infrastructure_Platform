@@ -38,5 +38,11 @@ class Settings(BaseSettings):
     nnf_password: str = "Neat@FO1"
     nnf_auto_fill: bool = True
 
+    # When enabled the NNF adapter is wrapped in a SessionManager that watches
+    # its liveness and reconnects automatically on a dropped connection.
+    nnf_session_manager: bool = False
+    # Seconds between NNF heartbeats; also drives SessionManager liveness.
+    nnf_heartbeat_interval_seconds: float = 1.0
+
 
 settings = Settings()

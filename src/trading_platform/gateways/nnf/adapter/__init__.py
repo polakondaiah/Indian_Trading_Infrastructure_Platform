@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from decimal import Decimal
@@ -36,6 +37,7 @@ from trading_platform.gateways.nnf.protocol.messages import (
     DownloadDataMessage,
     DownloadHeaderMessage,
     DownloadTrailerMessage,
+    HeartbeatMessage,
     MessageDownloadRequest,
     OrderCancellationConfirmationMessage,
     OrderCancellationRejectMessage,
@@ -95,12 +97,15 @@ class NNFAdapter(ExecutionGateway):
         password: str = "",
         broker_id: str = "BR001",
         transport: OfflineTransport | LoopbackTransport | TcpTransport | None = None,
+        transport_factory: Callable[[], Awaitable[LoopbackTransport | TcpTransport]] | None = None,
         on_execution: Callable[[Execution], Awaitable[object]] | None = None,
+        heartbeat_interval_seconds: float | None = None,
     ) -> None:
         self._user_id = user_id
         self._password = password
         self._broker_id = broker_id
         self._transport = transport or OfflineTransport()
+        self._transport_factory = transport_factory
         self._on_execution = on_execution
         self._order_numbers: dict[str, int] = {}
         self._requests: dict[str, OrderRequest] = {}
@@ -111,6 +116,10 @@ class NNFAdapter(ExecutionGateway):
             asyncio.Queue()
         )
         self._pump_task: asyncio.Task[None] | None = None
+        self._heartbeat_task: asyncio.Task[None] | None = None
+        self._heartbeat_interval_seconds = heartbeat_interval_seconds
+        #: Monotonic timestamp of the most recent inbound frame (session liveness).
+        self._last_activity = time.monotonic()
         #: Next expected direct-interface sequence number (gap detection).
         self._expected_sequence = 1
 
@@ -147,9 +156,13 @@ class NNFAdapter(ExecutionGateway):
                 await self._stop_pump()
                 raise
         self._session_active = True
+        self._last_activity = time.monotonic()
+        if self._heartbeat_interval_seconds is not None:
+            self._heartbeat_task = asyncio.create_task(self._heartbeat_loop())
 
     async def disconnect(self) -> None:
         self._session_active = False
+        await self._stop_heartbeat()
         if isinstance(self._transport, _SOCKET_TRANSPORTS):
             await self._stop_pump()
             await self._transport.close()
@@ -157,6 +170,32 @@ class NNFAdapter(ExecutionGateway):
     @property
     def is_connected(self) -> bool:
         return self._session_active
+
+    @property
+    def last_activity(self) -> float:
+        """Monotonic timestamp of the most recent inbound frame."""
+        return self._last_activity
+
+    async def reconnect(self) -> None:
+        """Re-establish the NNF session after a dropped connection.
+
+        Requires a ``transport_factory`` so a fresh socket can be opened.
+        Stops the pump and heartbeat, closes the old transport, reconnects,
+        re-signs-on and resumes gap-detection from the previously advanced
+        watermark (recovering any messages missed while down).
+        """
+        if self._transport_factory is None:
+            raise RuntimeError("reconnect requires a transport_factory")
+        await self._stop_heartbeat()
+        if isinstance(self._transport, _SOCKET_TRANSPORTS):
+            await self._stop_pump()
+            with contextlib.suppress(Exception):
+                await self._transport.close()
+        self._session_active = False
+        transport = await self._transport_factory()
+        await transport.connect()
+        self._transport = transport
+        await self.connect()
 
     async def submit_order(self, request: OrderRequest) -> str:
         if not self._session_active:
@@ -260,6 +299,7 @@ class NNFAdapter(ExecutionGateway):
         try:
             while True:
                 raw = await self._transport.receive()
+                self._last_activity = time.monotonic()
                 header, message = decode(raw)
                 # Download stream records use a reserved sequence (0) and must
                 # not be fed into the gap-detection watermark.
@@ -285,6 +325,7 @@ class NNFAdapter(ExecutionGateway):
         except (ConnectionError, RuntimeError):
             pass
         finally:
+            self._session_active = False
             self._pending.put_nowait(_PUMP_STOP)
 
     async def _recover_if_gap(self) -> bool:
@@ -433,6 +474,31 @@ class NNFAdapter(ExecutionGateway):
             self._pump_task = None
         while not self._pending.empty():
             self._pending.get_nowait()
+
+    async def _heartbeat_loop(self) -> None:
+        """Send periodic heartbeats while the session is active."""
+        try:
+            while self._session_active:
+                await asyncio.sleep(self._heartbeat_interval_seconds or 0.0)
+                if not self._session_active:
+                    return
+                heartbeat = HeartbeatMessage(
+                    header=MESSAGE_HEADER(
+                        transaction_code=23506, message_length=40
+                    )
+                )
+                await self._transport.send(encode(heartbeat))
+        except (ConnectionError, RuntimeError):
+            self._session_active = False
+        except asyncio.CancelledError:
+            pass
+
+    async def _stop_heartbeat(self) -> None:
+        if self._heartbeat_task is not None:
+            self._heartbeat_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._heartbeat_task
+            self._heartbeat_task = None
 
     # ------------------------------------------------------------------ utils
 

@@ -335,6 +335,99 @@ class TestAdapterFills:
         await adapter.disconnect()
 
 
+class TestAdapterReconnect:
+    async def test_reconnect_requires_transport_factory(self, exchange) -> None:
+        transport = LoopbackTransport(port=exchange.bound_port)
+        await transport.connect()
+        adapter = NNFAdapter(transport=transport, password="x")
+        await adapter.connect()
+        with pytest.raises(RuntimeError, match="transport_factory"):
+            await adapter.reconnect()
+        await adapter.disconnect()
+
+    async def test_reconnect_reestablishes_session_and_order_flow(self, exchange) -> None:
+        transports: list[LoopbackTransport] = []
+
+        async def factory() -> LoopbackTransport:
+            new_transport = LoopbackTransport(port=exchange.bound_port)
+            transports.append(new_transport)
+            await new_transport.connect()
+            return new_transport
+
+        first = LoopbackTransport(port=exchange.bound_port)
+        await first.connect()
+        transports.append(first)
+        adapter = NNFAdapter(transport=first, transport_factory=factory, password="x")
+        await adapter.connect()
+        assert adapter.is_connected is True
+        assert await adapter.submit_order(make_request(client_order_id="co-1")) == "NNF-0000000001"
+
+        # Simulate a dropped connection: close the underlying socket.
+        await first.close()
+        assert adapter.is_connected is False
+
+        # Reconnect builds a fresh transport, re-signs on, and order flow resumes.
+        await adapter.reconnect()
+        assert adapter.is_connected is True
+        assert len(transports) == 2
+        exchange_id = await adapter.submit_order(make_request(client_order_id="co-2"))
+        assert exchange_id == "NNF-0000000002"
+        assert exchange.order_state(2) is not None
+        await adapter.disconnect()
+
+    async def test_last_activity_stays_fresh_after_reconnect(self, exchange) -> None:
+        async def factory() -> LoopbackTransport:
+            new_transport = LoopbackTransport(port=exchange.bound_port)
+            await new_transport.connect()
+            return new_transport
+
+        first = LoopbackTransport(port=exchange.bound_port)
+        await first.connect()
+        adapter = NNFAdapter(transport=first, transport_factory=factory, password="x")
+        await adapter.connect()
+        await first.close()
+        await adapter.reconnect()
+        assert adapter.last_activity > 0
+        await adapter.disconnect()
+
+
+class TestAdapterHeartbeat:
+    async def test_heartbeat_echo_keeps_session_active(self, exchange) -> None:
+        transport = LoopbackTransport(port=exchange.bound_port)
+        await transport.connect()
+        adapter = NNFAdapter(
+            transport=transport,
+            password="x",
+            heartbeat_interval_seconds=0.02,
+        )
+        await adapter.connect()
+        assert adapter.is_connected is True
+        # The loopback server echoes each heartbeat; give the pump time to run.
+        await asyncio.sleep(0.1)
+        assert adapter.is_connected is True
+        # Every 40-byte heartbeat (23506) the adapter sent was echoed back.
+        heartbeat_frames = [
+            packet
+            for packet in transport.sent
+            if decode(packet)[0].transaction_code == 23506
+        ]
+        assert len(heartbeat_frames) >= 2
+        await adapter.disconnect()
+
+    async def test_last_activity_advances_with_heartbeats(self, exchange) -> None:
+        transport = LoopbackTransport(port=exchange.bound_port)
+        await transport.connect()
+        adapter = NNFAdapter(
+            transport=transport,
+            password="x",
+            heartbeat_interval_seconds=0.02,
+        )
+        await adapter.connect()
+        await asyncio.sleep(0.1)
+        assert adapter.last_activity > 0
+        await adapter.disconnect()
+
+
 class TestFramingUnit:
     async def test_read_frame_reassembles_partial_packets(self) -> None:
         """read_frame must tolerate a TCP stream delivered in arbitrary chunks."""

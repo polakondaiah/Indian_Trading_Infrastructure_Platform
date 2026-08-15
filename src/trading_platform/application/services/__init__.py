@@ -32,6 +32,7 @@ from trading_platform.gateways.nnf import (
 )
 from trading_platform.gateways.paper import PaperTradingGateway, SimulationConfig
 from trading_platform.gateways.router import OrderRouter, Route
+from trading_platform.gateways.session import SessionManager, SessionPolicy
 from trading_platform.infrastructure.database import (
     init_db,
     make_engine,
@@ -213,26 +214,23 @@ async def build_router_context(
     server = FakeExchangeServer()
     transport: LoopbackTransport | None = None
     adapter: NNFAdapter | None = None
+    session_manager: SessionManager | None = None
     try:
         await server.start()
         transport = LoopbackTransport(port=server.bound_port)
         await transport.connect()
-        adapter = NNFAdapter(
-            transport=transport,
-            user_id=settings.nnf_user_id,
-            password=settings.nnf_password,
-            broker_id=settings.nnf_broker_id,
-        )
-        await adapter.connect()
+        adapter = await _build_nnf_adapter(settings, server, transport)
         server.auto_fill = settings.nnf_auto_fill
+        session_manager = await _maybe_wrap_session(settings, adapter)
     except BaseException:
-        await _teardown_partial(server, transport, adapter)
+        await _teardown_partial(server, transport, adapter, session_manager)
         raise
 
+    gateway = session_manager if session_manager is not None else adapter
     router = OrderRouter()
     router.add_route(Route(
         name="nnf",
-        gateway=adapter,
+        gateway=gateway,
         exchanges={Exchange.NSE},
         instrument_types={InstrumentType.FUTURES},
     ))
@@ -248,11 +246,12 @@ async def build_router_context(
                 "nnf_server": server,
                 "nnf_transport": transport,
                 "nnf_adapter": adapter,
+                "nnf_session_manager": session_manager,
                 "order_router": router,
             },
         )
     except BaseException:
-        await _teardown_partial(server, transport, adapter)
+        await _teardown_partial(server, transport, adapter, session_manager)
         raise
 
     set_context(context)
@@ -273,52 +272,112 @@ async def build_nnf_context(
     server = FakeExchangeServer()
     transport: LoopbackTransport | None = None
     adapter: NNFAdapter | None = None
+    session_manager: SessionManager | None = None
     try:
         await server.start()
         transport = LoopbackTransport(port=server.bound_port)
         await transport.connect()
-        adapter = NNFAdapter(
-            transport=transport,
-            user_id=settings.nnf_user_id,
-            password=settings.nnf_password,
-            broker_id=settings.nnf_broker_id,
-        )
-        await adapter.connect()
+        adapter = await _build_nnf_adapter(settings, server, transport)
         server.auto_fill = settings.nnf_auto_fill
+        session_manager = await _maybe_wrap_session(settings, adapter)
     except BaseException:
-        await _teardown_partial(server, transport, adapter)
+        await _teardown_partial(server, transport, adapter, session_manager)
         raise
 
+    gateway = session_manager if session_manager is not None else adapter
     try:
         context = _compose_app_context(
             settings,
             market_data,
-            adapter,
-            lambda oms: adapter.set_execution_handler(oms.on_execution),
+            gateway,
+            lambda oms: gateway.set_execution_handler(oms.on_execution),
             {
                 "nnf_server": server,
                 "nnf_transport": transport,
                 "nnf_adapter": adapter,
+                "nnf_session_manager": session_manager,
             },
         )
     except BaseException:
-        await _teardown_partial(server, transport, adapter)
+        await _teardown_partial(server, transport, adapter, session_manager)
         raise
 
     set_context(context)
     return context
 
 
+async def _build_nnf_adapter(
+    settings: Settings,
+    server: FakeExchangeServer,
+    transport: LoopbackTransport,
+) -> NNFAdapter:
+    """Create a connected NNFAdapter for the given loopback transport.
+
+    When heartbeats are enabled the adapter sends periodic NNF HEARTBEAT
+    (23506) frames so its ``last_activity`` stays fresh (the loopback server
+    echoes them); this drives SessionManager liveness detection.
+    """
+    heartbeat = (
+        settings.nnf_heartbeat_interval_seconds
+        if settings.nnf_session_manager
+        else None
+    )
+
+    async def transport_factory() -> LoopbackTransport:
+        new_transport = LoopbackTransport(port=server.bound_port)
+        await new_transport.connect()
+        return new_transport
+
+    adapter = NNFAdapter(
+        transport=transport,
+        transport_factory=transport_factory,
+        user_id=settings.nnf_user_id,
+        password=settings.nnf_password,
+        broker_id=settings.nnf_broker_id,
+        heartbeat_interval_seconds=heartbeat,
+    )
+    await adapter.connect()
+    return adapter
+
+
+async def _maybe_wrap_session(
+    settings: Settings,
+    adapter: NNFAdapter,
+) -> SessionManager | None:
+    """Wrap the NNF adapter in a SessionManager when configured."""
+    if not settings.nnf_session_manager:
+        return None
+
+    async def session_factory() -> NNFAdapter:
+        # The adapter re-signs on itself via reconnect(); the factory is only
+        # used when the adapter has no active session to revive.
+        return adapter
+
+    manager = SessionManager(
+        session_factory,
+        policy=SessionPolicy(
+            check_interval_seconds=0.2,
+            heartbeat_timeout_seconds=settings.nnf_heartbeat_interval_seconds * 3,
+        ),
+    )
+    await manager.start()
+    return manager
+
+
 async def shutdown_nnf_resources(context: AppContext) -> None:
     """Gracefully stop the loopback NNF resources owned by the context.
 
     Ownership order: disconnect/sign-off the adapter (which cancels its
-    background pump and closes the loopback transport), then close the
-    transport (idempotent) and finally stop the FakeExchangeServer.
+    background pump and closes the loopback transport), stop any session
+    manager, then close the transport (idempotent) and finally stop the
+    FakeExchangeServer.
     """
     adapter = context.extra.get("nnf_adapter")
     transport = context.extra.get("nnf_transport")
     server = context.extra.get("nnf_server")
+    session_manager = context.extra.get("nnf_session_manager")
+    if session_manager is not None:
+        await session_manager.stop()
     if adapter is not None:
         await adapter.disconnect()
     if transport is not None:
@@ -331,8 +390,12 @@ async def _teardown_partial(
     server: FakeExchangeServer,
     transport: LoopbackTransport | None,
     adapter: NNFAdapter | None,
+    session_manager: SessionManager | None = None,
 ) -> None:
     """Tear down whatever was started during a failed NNF startup."""
+    if session_manager is not None:
+        with contextlib.suppress(Exception):
+            await session_manager.stop()
     if adapter is not None:
         with contextlib.suppress(Exception):
             await adapter.disconnect()
