@@ -39,15 +39,23 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         market_task = asyncio.create_task(run_market_loop(context, provider))
 
     await websocket.start_broadcast()
+    # The active context may have been pre-injected by tests; prefer it so the
+    # Redis bus reader is started/stopped in both paths.
+    active = get_context() if context is None else context
+    redis_bus = active.extra.get("redis_bus")
+    if redis_bus is not None:
+        await redis_bus.start()
     try:
         yield
     finally:
         if market_task is not None:
             market_task.cancel()
+        if redis_bus is not None:
+            await redis_bus.stop()
         # Tear down NNF resources owned by the context (adapter -> transport
         # -> server) so no background task outlives the app lifespan.
-        if context is not None and "nnf_adapter" in context.extra:
-            await shutdown_nnf_resources(context)
+        if "nnf_adapter" in active.extra:
+            await shutdown_nnf_resources(active)
 
 
 def create_app() -> FastAPI:

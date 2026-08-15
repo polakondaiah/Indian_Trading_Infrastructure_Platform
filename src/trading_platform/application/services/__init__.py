@@ -32,7 +32,7 @@ from trading_platform.infrastructure.database import (
     make_engine,
     make_session_factory,
 )
-from trading_platform.infrastructure.event_bus import EventBus
+from trading_platform.infrastructure.event_bus import EventBus, RedisStreamEventBus
 from trading_platform.market_data import MarketDataProvider
 from trading_platform.oms.repositories import (
     ExecutionRepository,
@@ -98,7 +98,12 @@ def _compose_app_context(
     once the OMS exists; ``resources`` are extra lifecycle handles stored on
     the context (e.g. the NNF loopback server/transport) for teardown.
     """
-    event_bus = EventBus()
+    if settings.use_redis_bus:
+        event_bus: EventBus | RedisStreamEventBus = RedisStreamEventBus(
+            redis_url=settings.redis_url
+        )
+    else:
+        event_bus = EventBus()
 
     if settings.use_persistent_storage:
         engine = make_engine(settings.database_url)
@@ -142,6 +147,8 @@ def _compose_app_context(
     extra: dict[str, object] = {"session": session, "market_data": market_data}
     if resources is not None:
         extra.update(resources)
+    if settings.use_redis_bus:
+        extra["redis_bus"] = event_bus
 
     return AppContext(
         oms=oms,

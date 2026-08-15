@@ -1,9 +1,10 @@
-"""In-process publish/subscribe event bus.
+"""In-process publish/subscribe event bus and Redis-backed transport.
 
 The :class:`EventBus` is the initial transport for domain events. Producers
 call :meth:`publish`; consumers subscribe via :meth:`subscribe`. The interface
-is intentionally transport-agnostic so it can be replaced or augmented by
-Redis Streams / Kafka without changing producers or consumers.
+is intentionally transport-agnostic so it can be replaced or augmented by the
+Redis-backed :class:`RedisStreamEventBus` without changing producers or
+consumers.
 """
 
 from __future__ import annotations
@@ -11,12 +12,19 @@ from __future__ import annotations
 import asyncio
 from collections import defaultdict
 from collections.abc import Awaitable, Callable
-from typing import Any
 
 from trading_platform.domain.events import DomainEvent
 
 #: A consumer receives one event at a time and returns a coroutine.
 Consumer = Callable[[DomainEvent], Awaitable[None]]
+
+__all__ = [
+    "Consumer",
+    "DEFAULT_EVENT_STREAM",
+    "EventBus",
+    "RecordingBus",
+    "RedisStreamEventBus",
+]
 
 
 class EventBus:
@@ -84,11 +92,10 @@ class RecordingBus(EventBus):
         self.errors.append((consumer, event, exc))
 
 
-class RedisStreamEventBus:
-    """Placeholder showing the shape of a Redis-backed event bus.
-
-    Not implemented in Phase 1; kept so the swap path is explicit.
-    """
-
-    def __init__(self, *_: Any, **__: Any) -> None:  # pragma: no cover
-        raise NotImplementedError("Redis stream event bus is a later-phase component")
+# Imported at the bottom: the Redis transport subclasses EventBus, so it must
+# be loaded only after this module's classes are defined (avoids a circular
+# import).
+from trading_platform.infrastructure.event_bus.redis import (  # noqa: E402
+    DEFAULT_EVENT_STREAM,
+    RedisStreamEventBus,
+)

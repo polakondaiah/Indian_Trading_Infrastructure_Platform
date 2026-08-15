@@ -16,6 +16,7 @@ class Settings(BaseSettings):
     database_url: str = "sqlite:///./trading.db"
     redis_url: str = "redis://localhost:6379/0"
     use_persistent_storage: bool = False
+    use_redis_bus: bool = False
 
     # Paper gateway simulation defaults.
     ack_latency_ms: int = 0
