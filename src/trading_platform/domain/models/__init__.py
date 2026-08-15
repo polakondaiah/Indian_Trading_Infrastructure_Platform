@@ -320,3 +320,27 @@ class MarketSnapshot(BaseModel):
     ask_quantity: int = 0
     volume: int = 0
     timestamp: datetime = Field(default_factory=utc_now)
+
+
+class OrderBookLevel(BaseModel):
+    """One price level in an order book (best levels first)."""
+
+    price: Decimal
+    quantity: int = 0
+    order_count: int = 0
+
+
+class OrderBook(BaseModel):
+    """Level-2 depth-of-market snapshot for an instrument.
+
+    ``bids`` and ``asks`` are ordered best-first (highest bid first, lowest
+    ask first). The price levels are exchange-native; providers translate from
+    their own depth-of-book encoding into this model.
+    """
+
+    instrument_id: str
+    symbol: str
+    exchange: Exchange
+    bids: list[OrderBookLevel] = Field(default_factory=list)
+    asks: list[OrderBookLevel] = Field(default_factory=list)
+    timestamp: datetime = Field(default_factory=utc_now)

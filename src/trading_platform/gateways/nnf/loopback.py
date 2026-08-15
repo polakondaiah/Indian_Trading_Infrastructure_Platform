@@ -21,18 +21,36 @@ into multiple partial fills via ``fill_chunks`` or injected manually via
 
 Modification and cancellation validate the referenced exchange order and its
 state rather than blindly confirming based only on the transaction code.
+
+:class:`FakeBroadcastServer` is the market-data half of the loopback
+environment: it streams simulated BCAST_MBO_MBP (7200), BCAST_TICKER (7202)
+and BCAST_ONLY_MBP (7208) packets wrapped in BcastPackData envelopes to any
+connected broadcast client, so the full NNF quote/trade/depth path can be
+exercised over TCP without NSE connectivity.
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import random
 from dataclasses import dataclass, field
 
+from trading_platform.gateways.nnf.protocol.broadcast import (
+    pack_broadcast_envelope,
+)
 from trading_platform.gateways.nnf.protocol.codec import NNFCodec, decode_header
 from trading_platform.gateways.nnf.protocol.messages import (
+    BCAST_HEADER,
     MESSAGE_HEADER,
+    BcastMboMbpMessage,
+    BcastOnlyMbpMessage,
+    BcastTickerMessage,
     HeartbeatMessage,
+    MboInfo,
+    MbpInfo,
+    MbpInformation,
+    OnlyMbpData,
     OrderCancellationConfirmationMessage,
     OrderCancellationRejectMessage,
     OrderConfirmationMessage,
@@ -41,6 +59,7 @@ from trading_platform.gateways.nnf.protocol.messages import (
     OrderModificationRejectMessage,
     SignOffOutMessage,
     SignOnMessage,
+    TickerIndexInfo,
     TradeConfirmationMessage,
 )
 
@@ -420,3 +439,312 @@ class LoopbackTransport:
 
     def clear(self) -> None:
         self.sent.clear()
+
+
+# ------------------------------------------------------------- broadcast
+
+
+@dataclass
+class BroadcastInstrumentConfig:
+    """Deterministic simulated market data for one broadcast token."""
+
+    token: int
+    #: Reference last price in paise (100 paise = 1 INR).
+    reference_price: int = 12000
+    tick_size_paise: int = 5
+    depth: int = 5
+    lot_size: int = 1
+
+
+@dataclass
+class FakeBroadcastServer:
+    """Loopback TCP server streaming simulated NNF broadcast market data.
+
+    Connects any number of broadcast clients and pushes BcastPackData
+    envelopes at a fixed interval. On each tick every configured instrument
+    produces a BCAST_MBO_MBP (7200) packet carrying a simulated top-of-book
+    and level-2 depth, plus a BCAST_TICKER (7202) packet when a trade occurs.
+    Prices follow a deterministic random walk seeded per server instance so
+    tests remain reproducible.
+
+    Like :class:`FakeExchangeServer`, this validates the broadcast codec,
+    envelope packing and TCP transport; it is not a substitute for NSE.
+    """
+
+    host: str = "127.0.0.1"
+    port: int = 0
+    instruments: list[BroadcastInstrumentConfig] = field(default_factory=list)
+    interval_seconds: float = 0.05
+    seed: int = 42
+    net_id: str = "2"
+    _server: asyncio.Server | None = field(default=None, repr=False)
+    _writers: list[asyncio.StreamWriter] = field(default_factory=list, repr=False)
+    _prices: dict[int, int] = field(default_factory=dict, repr=False)
+    _volumes: dict[int, int] = field(default_factory=dict, repr=False)
+    _closing: dict[int, int] = field(default_factory=dict, repr=False)
+    _tick: int = field(default=0, repr=False)
+    _rng: random.Random | None = field(default=None, repr=False)
+    _task: asyncio.Task[None] | None = field(default=None, repr=False)
+    _connections: int = field(default=0, repr=False)
+
+    @property
+    def bound_port(self) -> int:
+        if self._server is None:
+            raise RuntimeError("broadcast server not started")
+        sock = self._server.sockets[0]
+        return int(sock.getsockname()[1])
+
+    async def start(self) -> None:
+        self._server = await asyncio.start_server(
+            self._handle_client, self.host, self.port
+        )
+        self._rng = random.Random(self.seed)
+        for config in self.instruments:
+            self._prices[config.token] = config.reference_price
+            self._closing[config.token] = config.reference_price
+            self._volumes[config.token] = 0
+        self._task = asyncio.create_task(self._broadcast_loop())
+
+    async def close(self) -> None:
+        if self._task is not None:
+            self._task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._task
+            self._task = None
+        if self._server is not None:
+            self._server.close()
+            await self._server.wait_closed()
+            self._server = None
+        for writer in list(self._writers):
+            writer.close()
+            with contextlib.suppress(ConnectionError, RuntimeError):
+                await writer.wait_closed()
+        self._writers.clear()
+
+    async def __aenter__(self) -> FakeBroadcastServer:
+        await self.start()
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        await self.close()
+
+    async def _handle_client(
+        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        self._connections += 1
+        self._writers.append(writer)
+        try:
+            # A broadcast client sends nothing; it just consumes the stream.
+            await reader.read()
+        except (ConnectionError, asyncio.IncompleteReadError):
+            pass
+        finally:
+            if writer in self._writers:
+                self._writers.remove(writer)
+            writer.close()
+            with contextlib.suppress(ConnectionError, RuntimeError):
+                await writer.wait_closed()
+
+    async def _broadcast_loop(self) -> None:
+        try:
+            while True:
+                self._tick += 1
+                for envelope in self._next_envelopes():
+                    for writer in list(self._writers):
+                        writer.write(envelope)
+                for writer in list(self._writers):
+                    await writer.drain()
+                await asyncio.sleep(self.interval_seconds)
+        except asyncio.CancelledError:
+            pass
+
+    def _next_envelopes(self) -> list[bytes]:
+        """Return the envelopes to push on the current tick.
+
+        Each broadcast packet is wrapped in its own envelope: BcastPackData
+        carries at most 512 bytes and a single MBO_MBP or ticker packet
+        already consumes most of that, so consecutive packets cannot share an
+        envelope.
+        """
+        envelopes: list[bytes] = []
+        for config in self.instruments:
+            self._walk(config)
+            envelopes.append(
+                pack_broadcast_envelope(
+                    [codec.encode(self._build_mbo_mbp(config))], net_id=self.net_id
+                )
+            )
+            trade = self._maybe_trade(config)
+            if trade is not None:
+                envelopes.append(
+                    pack_broadcast_envelope(
+                        [codec.encode(trade)], net_id=self.net_id
+                    )
+                )
+        return envelopes
+
+    def _walk(self, config: BroadcastInstrumentConfig) -> None:
+        rng = self._rng
+        assert rng is not None
+        current = self._prices[config.token]
+        step = rng.randint(-4, 4) * config.tick_size_paise
+        self._prices[config.token] = max(config.tick_size_paise, current + step)
+
+    def _maybe_trade(self, config: BroadcastInstrumentConfig) -> BcastTickerMessage | None:
+        rng = self._rng
+        assert rng is not None
+        if rng.random() > 0.7:
+            return None
+        fill_volume = rng.randint(1, 50) * config.lot_size
+        self._volumes[config.token] += fill_volume
+        return BcastTickerMessage(
+            header=BCAST_HEADER(
+                transaction_code=7202,
+                message_length=484,
+                bc_seq_no=self._tick,
+            ),
+            number_of_records=1,
+            records=[
+                TickerIndexInfo(
+                    token=config.token,
+                    market_type=1,
+                    fill_price=self._prices[config.token],
+                    fill_volume=fill_volume,
+                    open_interest=0,
+                )
+            ],
+        )
+
+    def _build_mbo_mbp(self, config: BroadcastInstrumentConfig) -> BcastMboMbpMessage:
+        rng = self._rng
+        assert rng is not None
+        price = self._prices[config.token]
+        half_tick = config.tick_size_paise // 2
+
+        bids = [
+            MbpInfo(
+                quantity=rng.randint(1, 200) * config.lot_size,
+                price=price - (i + 1) * config.tick_size_paise,
+                no_of_orders=rng.randint(1, 9),
+            )
+            for i in range(config.depth)
+        ]
+        asks = [
+            MbpInfo(
+                quantity=rng.randint(1, 200) * config.lot_size,
+                price=price + (i + 1) * config.tick_size_paise,
+                no_of_orders=rng.randint(1, 9),
+            )
+            for i in range(config.depth)
+        ]
+        mbo = [
+            MboInfo(
+                trader_id=rng.randint(1, 99),
+                quantity=rng.randint(1, 25) * config.lot_size,
+                price=price + rng.randint(-2, 2) * config.tick_size_paise,
+                min_fill_qty=config.lot_size,
+            )
+            for _ in range(5)
+        ]
+
+        return BcastMboMbpMessage(
+            header=BCAST_HEADER(
+                transaction_code=7200,
+                message_length=410,
+                bc_seq_no=self._tick,
+            ),
+            token=config.token,
+            book_type=1,
+            trading_status=1,
+            volume_traded_today=self._volumes[config.token],
+            last_traded_price=price,
+            last_trade_quantity=0,
+            average_trade_price=price,
+            mbp_records=bids + asks,
+            mbo_records=mbo,
+            total_buy_quantity=sum(rec.quantity for rec in bids),
+            total_sell_quantity=sum(rec.quantity for rec in asks),
+            closing_price=self._closing[config.token],
+            open_price=self._closing[config.token] - half_tick,
+            high_price=price + config.tick_size_paise,
+            low_price=price - config.tick_size_paise,
+        )
+
+    def build_only_mbp(self, config: BroadcastInstrumentConfig) -> bytes:
+        """Manually build a single BCAST_ONLY_MBP (7208) envelope."""
+        rng = self._rng
+        assert rng is not None
+        price = self._prices[config.token]
+        bids = [
+            MbpInformation(
+                quantity=rng.randint(1, 200),
+                price=price - (i + 1) * config.tick_size_paise,
+                number_of_orders=rng.randint(1, 9),
+                bb_buy_sell_flag=1,
+            )
+            for i in range(config.depth)
+        ]
+        asks = [
+            MbpInformation(
+                quantity=rng.randint(1, 200),
+                price=price + (i + 1) * config.tick_size_paise,
+                number_of_orders=rng.randint(1, 9),
+                bb_buy_sell_flag=2,
+            )
+            for i in range(config.depth)
+        ]
+        record = OnlyMbpData(
+            token=config.token,
+            book_type=1,
+            trading_status=1,
+            volume_traded_today=self._volumes[config.token],
+            last_traded_price=price,
+            mbp_information=bids + asks,
+            total_buy_quantity=sum(rec.quantity for rec in bids),
+            total_sell_quantity=sum(rec.quantity for rec in asks),
+            closing_price=self._closing[config.token],
+        )
+        message = BcastOnlyMbpMessage(
+            header=BCAST_HEADER(transaction_code=7208, message_length=470),
+            no_of_records=1,
+            records=[record],
+        )
+        return pack_broadcast_envelope([codec.encode(message)], net_id=self.net_id)
+
+
+class LoopbackBroadcastTransport:
+    """TCP loopback client that consumes broadcast envelopes.
+
+    The exchange pushes envelopes on connect; this transport reads the next
+    fixed-size BcastPackData envelope on demand.
+    """
+
+    def __init__(self, port: int, host: str = "127.0.0.1") -> None:
+        self.port = port
+        self.host = host
+        self._reader: asyncio.StreamReader | None = None
+        self._writer: asyncio.StreamWriter | None = None
+        self._envelopes: list[bytes] = []
+
+    @property
+    def envelope_count(self) -> int:
+        return len(self._envelopes)
+
+    async def connect(self) -> None:
+        self._reader, self._writer = await asyncio.open_connection(self.host, self.port)
+
+    async def receive_envelope(self) -> bytes:
+        """Read the next 516-byte broadcast envelope."""
+        if self._reader is None:
+            raise RuntimeError("broadcast transport not connected")
+        data = await _read_exact(self._reader, 516)
+        self._envelopes.append(data)
+        return data
+
+    async def close(self) -> None:
+        if self._writer is not None:
+            self._writer.close()
+            with contextlib.suppress(ConnectionError, RuntimeError):
+                await self._writer.wait_closed()
+            self._writer = None
+            self._reader = None

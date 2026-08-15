@@ -113,3 +113,17 @@ class MarketSnapshotUpdated(DomainEvent):
     bid_price: float | None = None
     ask_price: float | None = None
     volume: int = 0
+
+
+class OrderBookUpdated(DomainEvent):
+    """Level-2 depth-of-market update for an instrument.
+
+    ``bids``/``asks`` carry the best-first price levels as serializable dicts
+    with ``price`` (float), ``quantity`` and ``order_count`` keys.
+    """
+
+    event_type: str = "OrderBookUpdated"
+    instrument_id: str
+    symbol: str
+    bids: list[dict[str, float | int]] = Field(default_factory=list)
+    asks: list[dict[str, float | int]] = Field(default_factory=list)

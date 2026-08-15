@@ -14,7 +14,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import ClassVar
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 #: Protocol epoch: seconds since midnight 1980-01-01 (spec §Guidelines).
 NNF_EPOCH = datetime(1980, 1, 1, tzinfo=UTC)
@@ -464,6 +464,238 @@ class InvalidMessageLengthResponseMessage(MessagePacket):
 
 
 # ---------------------------------------------------------------------------
+# BCAST_HEADER (spec Table 3, 40 bytes)
+# ---------------------------------------------------------------------------
+
+
+class BCAST_HEADER(BaseModel):
+    """Common 40-byte broadcast header prefixed to every BCAST packet."""
+
+    model_config = ConfigDict(validate_assignment=True)
+
+    log_time: int = 0
+    alpha_char: str = "  "
+    transaction_code: int = 0
+    error_code: int = 0
+    bc_seq_no: int = 0
+    timestamp2: str = " " * 8
+    message_length: int = 40
+
+    packet_length: ClassVar[int] = 40
+
+
+class BroadcastPacket(BaseModel):
+    """Base for fixed-length broadcast packets carrying a BCAST_HEADER."""
+
+    model_config = ConfigDict(validate_assignment=True)
+
+    header: BCAST_HEADER
+
+    packet_length: ClassVar[int]
+    transaction_code: ClassVar[int]
+
+    def build_header(self, message_length: int | None = None) -> BCAST_HEADER:
+        return self.header.model_copy(
+            update={"message_length": message_length or self.packet_length}
+        )
+
+
+# ---------------------------------------------------------------------------
+# ST_MBO_INFO (spec Table 75, 18 bytes) — a single market-by-order entry.
+# ---------------------------------------------------------------------------
+
+
+class MboInfo(BaseModel):
+    """One order in the market-by-order record buffer."""
+
+    model_config = ConfigDict(validate_assignment=True)
+
+    trader_id: int = 0
+    quantity: int = 0
+    price: int = 0
+    min_fill_qty: int = 0
+
+
+# ---------------------------------------------------------------------------
+# ST_MBP_INFO (spec Table 76, 10 bytes) — a single market-by-price level.
+# ---------------------------------------------------------------------------
+
+
+class MbpInfo(BaseModel):
+    """One aggregated price level in the MBO/MBP record buffer."""
+
+    model_config = ConfigDict(validate_assignment=True)
+
+    quantity: int = 0
+    price: int = 0
+    no_of_orders: int = 0
+
+
+# ---------------------------------------------------------------------------
+# ST_TICKER_INDEX_INFO (spec Table 72, 26 bytes).
+# ---------------------------------------------------------------------------
+
+
+class TickerIndexInfo(BaseModel):
+    """One ticker/derivative index record."""
+
+    model_config = ConfigDict(validate_assignment=True)
+
+    token: int = 0
+    market_type: int = 0
+    fill_price: int = 0
+    fill_volume: int = 0
+    open_interest: int = 0
+    day_hi_oi: int = 0
+    day_lo_oi: int = 0
+
+
+# ---------------------------------------------------------------------------
+# MS_BCAST_MBO_MBP (spec Table 73, 410 bytes, transcode 7200)
+# ---------------------------------------------------------------------------
+
+
+class BcastMboMbpMessage(BroadcastPacket):
+    """Market-by-order / market-by-price update (BCAST_MBO_MBP_UPDATE 7200).
+
+    Carries the five best buy and five best sell prices of the order book
+    (``mbp_records``), the same five levels expanded order-by-order
+    (``mbo_records``), plus today's traded volume, last traded price and the
+    day's OHLC. Prices are in paise.
+    """
+
+    # ST_INTERACTIVE_MBO_DATA (spec Table 74, 235 bytes) begins at offset 40.
+    token: int = 0
+    book_type: int = 0
+    trading_status: int = 0
+    volume_traded_today: int = 0
+    last_traded_price: int = 0
+    net_change_indicator: str = ""
+    net_price_change_from_closing_price: int = 0
+    last_trade_quantity: int = 0
+    last_trade_time: int = 0
+    average_trade_price: int = 0
+    auction_number: int = 0
+    auction_status: int = 0
+    initiator_type: int = 0
+    initiator_price: int = 0
+    initiator_quantity: int = 0
+    auction_price: int = 0
+    auction_quantity: int = 0
+    # 10 × ST_MBO_INFO at offset 95 (within ST_INTERACTIVE_MBO_DATA).
+    mbo_records: list[MboInfo] = Field(default_factory=list)
+    # 10 × ST_MBP_INFO at offset 275.
+    mbp_records: list[MbpInfo] = Field(default_factory=list)
+    total_buy_quantity: int = 0
+    total_sell_quantity: int = 0
+    closing_price: int = 0
+    open_price: int = 0
+    high_price: int = 0
+    low_price: int = 0
+
+    packet_length: ClassVar[int] = 410
+    transaction_code: ClassVar[int] = 7200
+
+
+# ---------------------------------------------------------------------------
+# MBP_INFORMATION (spec Table 81, 12 bytes) — Only-MBP price level.
+# ---------------------------------------------------------------------------
+
+
+class MbpInformation(BaseModel):
+    """One price level in the Only-MBP record buffer.
+
+    ``bb_buy_sell_flag`` distinguishes buy (1) from sell (2) levels so the
+    depth book can be split into bids and asks without positional guessing.
+    """
+
+    model_config = ConfigDict(validate_assignment=True)
+
+    quantity: int = 0
+    price: int = 0
+    number_of_orders: int = 0
+    bb_buy_sell_flag: int = 0
+
+
+# ---------------------------------------------------------------------------
+# INTERACTIVE_ONLY_MBP_DATA (spec Table 80, 214 bytes)
+# ---------------------------------------------------------------------------
+
+
+class OnlyMbpData(BaseModel):
+    """One security's only-MBP depth snapshot (10 levels with buy/sell flags)."""
+
+    model_config = ConfigDict(validate_assignment=True)
+
+    token: int = 0
+    book_type: int = 0
+    trading_status: int = 0
+    volume_traded_today: int = 0
+    last_traded_price: int = 0
+    net_change_indicator: str = ""
+    vol_trd_today_excd_indc: str = ""
+    net_price_change_from_closing_price: int = 0
+    last_trade_quantity: int = 0
+    last_trade_time: int = 0
+    average_trade_price: int = 0
+    auction_number: int = 0
+    auction_status: int = 0
+    initiator_type: int = 0
+    initiator_price: int = 0
+    initiator_quantity: int = 0
+    auction_price: int = 0
+    auction_quantity: int = 0
+    # 10 × MBP_INFORMATION at offset 56.
+    mbp_information: list[MbpInformation] = Field(default_factory=list)
+    bb_total_buy_flag: int = 0
+    bb_total_sell_flag: int = 0
+    total_buy_quantity: int = 0
+    total_sell_quantity: int = 0
+    closing_price: int = 0
+    open_price: int = 0
+    high_price: int = 0
+    low_price: int = 0
+
+
+# ---------------------------------------------------------------------------
+# MS_BCAST_ONLY_MBP (spec Table 79, 470 bytes, transcode 7208)
+# ---------------------------------------------------------------------------
+
+
+class BcastOnlyMbpMessage(BroadcastPacket):
+    """Only market-by-price update (BCAST_ONLY_MBP 7208).
+
+    Two securities per packet, each carrying up to ten depth levels tagged
+    buy/sell via :class:`MbpInformation`.
+    """
+
+    no_of_records: int = 0
+    records: list[OnlyMbpData] = Field(default_factory=list)
+
+    packet_length: ClassVar[int] = 470
+    transaction_code: ClassVar[int] = 7208
+
+
+# ---------------------------------------------------------------------------
+# MS_TICKER_TRADE_DATA (spec Table 71, 484 bytes, transcode 7202)
+# ---------------------------------------------------------------------------
+
+
+class BcastTickerMessage(BroadcastPacket):
+    """Ticker and market index update (BCAST_TICKER_AND_MKT_INDEX 7202).
+
+    Up to 17 token records carrying the last traded price, volume and open
+    interest for each instrument/index.
+    """
+
+    number_of_records: int = 0
+    records: list[TickerIndexInfo] = Field(default_factory=list)
+
+    packet_length: ClassVar[int] = 484
+    transaction_code: ClassVar[int] = 7202
+
+
+# ---------------------------------------------------------------------------
 # Supported transcode map (subset modelled in this phase).
 # ---------------------------------------------------------------------------
 
@@ -502,4 +734,8 @@ SUPPORTED_TRANSCODES: dict[int, type[BaseModel]] = {
     7011: DownloadHeaderMessage,
     7021: DownloadDataMessage,
     7031: DownloadTrailerMessage,
+    # Broadcast market data
+    7200: BcastMboMbpMessage,
+    7202: BcastTickerMessage,
+    7208: BcastOnlyMbpMessage,
 }

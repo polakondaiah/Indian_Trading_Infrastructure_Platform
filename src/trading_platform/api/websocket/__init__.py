@@ -2,7 +2,7 @@
 
 Subscribes to the in-process event bus and forwards domain events to
 connected clients. Topics mirror the REST resource families: orders,
-positions and executions.
+positions, executions, market-data and level-2 order books.
 """
 
 from __future__ import annotations
@@ -39,7 +39,9 @@ _TOPIC_EVENTS: dict[str, set[str]] = {
         "QuoteUpdated",
         "MarketTradeReceived",
         "MarketSnapshotUpdated",
+        "OrderBookUpdated",
     },
+    "book": {"OrderBookUpdated"},
 }
 
 
@@ -71,6 +73,9 @@ class ClientConnection:
             "volume",
             "last_price",
         ):
+            if hasattr(event, field):
+                message[field] = getattr(event, field)
+        for field in ("bids", "asks"):
             if hasattr(event, field):
                 message[field] = getattr(event, field)
         self._queue.put_nowait(message)
@@ -110,6 +115,49 @@ async def ws_topic(websocket: WebSocket, topic: str) -> None:
         pass
     finally:
         _connections[topic].remove(conn)
+        pump_task.cancel()
+
+
+@router.websocket("/ws/book/{symbol}")
+async def ws_book(websocket: WebSocket, symbol: str) -> None:
+    """Stream level-2 order book updates for a single symbol.
+
+    Clients receive the latest snapshot immediately on connect, then every
+    OrderBookUpdated event for that symbol as the market data provider
+    ingests new depth. The symbol path is case-insensitive.
+    """
+    ctx = get_context()
+    provider = ctx.extra.get("market_data")
+    if provider is None:
+        await websocket.close(code=4403)
+        return
+
+    await websocket.accept()
+    conn = ClientConnection(websocket, "book")
+    _connections["book"].append(conn)
+
+    target = symbol.upper()
+
+    async def forward(event: DomainEvent) -> None:
+        if (
+            event.event_type == "OrderBookUpdated"
+            and getattr(event, "symbol", "").upper() == target
+        ):
+            conn.enqueue(event)
+
+    pump_task = asyncio.create_task(conn.pump())
+    await provider.subscribe(forward)
+    if hasattr(provider, "get_book_for_symbol"):
+        snapshot = await provider.get_book_for_symbol(target)
+        if snapshot is not None:
+            conn.enqueue(snapshot)
+    try:
+        while True:
+            await websocket.receive_text()
+    except WebSocketDisconnect:
+        pass
+    finally:
+        _connections["book"].remove(conn)
         pump_task.cancel()
 
 

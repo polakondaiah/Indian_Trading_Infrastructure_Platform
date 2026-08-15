@@ -9,10 +9,18 @@ from __future__ import annotations
 
 from trading_platform.gateways.nnf.protocol.codec import encode
 from trading_platform.gateways.nnf.protocol.messages import (
+    BCAST_HEADER,
     MESSAGE_HEADER,
+    BcastMboMbpMessage,
+    BcastOnlyMbpMessage,
+    BcastTickerMessage,
     ErrorResponseMessage,
     HeartbeatMessage,
+    MboInfo,
+    MbpInfo,
+    MbpInformation,
     MessageDownloadRequest,
+    OnlyMbpData,
     OrderCancellationMessage,
     OrderConfirmationMessage,
     OrderEntryMessage,
@@ -21,6 +29,7 @@ from trading_platform.gateways.nnf.protocol.messages import (
     PriceModificationMessage,
     SignOffMessage,
     SignOnMessage,
+    TickerIndexInfo,
     TradeConfirmationMessage,
 )
 
@@ -241,3 +250,109 @@ NNF_FIXTURES: dict[str, bytes] = {
     "download_request": encode(build_download_request()),
     "trade_confirmation": encode(build_trade_confirmation()),
 }
+
+
+def build_bcast_mbo_mbp() -> BcastMboMbpMessage:
+    """A synthetic BCAST_MBO_MBP per MS_BCAST_MBO_MBP (7200, 410 bytes)."""
+    bids = [
+        MbpInfo(quantity=50, price=11900 - i * 5, no_of_orders=3) for i in range(5)
+    ]
+    asks = [
+        MbpInfo(quantity=40, price=12100 + i * 5, no_of_orders=4) for i in range(5)
+    ]
+    mbo = [
+        MboInfo(trader_id=i + 1, quantity=10, price=12000, min_fill_qty=5)
+        for i in range(5)
+    ]
+    return BcastMboMbpMessage(
+        header=BCAST_HEADER(
+            transaction_code=7200,
+            message_length=410,
+            bc_seq_no=1,
+            timestamp2="20260101",
+        ),
+        token=123456,
+        book_type=1,
+        trading_status=1,
+        volume_traded_today=1000,
+        last_traded_price=12000,
+        last_trade_quantity=75,
+        last_trade_time=100,
+        average_trade_price=11999,
+        mbp_records=bids + asks,
+        mbo_records=mbo,
+        total_buy_quantity=500,
+        total_sell_quantity=400,
+        closing_price=11900,
+        open_price=11850,
+        high_price=12100,
+        low_price=11750,
+    )
+
+
+def build_bcast_only_mbp() -> BcastOnlyMbpMessage:
+    """A synthetic BCAST_ONLY_MBP per MS_BCAST_ONLY_MBP (7208, 470 bytes)."""
+    bids = [
+        MbpInformation(
+            quantity=50, price=11900 - i * 5, number_of_orders=3, bb_buy_sell_flag=1
+        )
+        for i in range(5)
+    ]
+    asks = [
+        MbpInformation(
+            quantity=40, price=12100 + i * 5, number_of_orders=4, bb_buy_sell_flag=2
+        )
+        for i in range(5)
+    ]
+    return BcastOnlyMbpMessage(
+        header=BCAST_HEADER(transaction_code=7208, message_length=470, bc_seq_no=2),
+        no_of_records=1,
+        records=[
+            OnlyMbpData(
+                token=123456,
+                book_type=1,
+                trading_status=1,
+                volume_traded_today=1000,
+                last_traded_price=12000,
+                mbp_information=bids + asks,
+                total_buy_quantity=500,
+                total_sell_quantity=400,
+                closing_price=11900,
+            )
+        ],
+    )
+
+
+def build_bcast_ticker() -> BcastTickerMessage:
+    """A synthetic BCAST_TICKER per MS_TICKER_TRADE_DATA (7202, 484 bytes)."""
+    return BcastTickerMessage(
+        header=BCAST_HEADER(transaction_code=7202, message_length=484, bc_seq_no=3),
+        number_of_records=2,
+        records=[
+            TickerIndexInfo(
+                token=123456,
+                market_type=1,
+                fill_price=12000,
+                fill_volume=75,
+                open_interest=10000,
+                day_hi_oi=12000,
+                day_lo_oi=8000,
+            ),
+            TickerIndexInfo(
+                token=2885,
+                market_type=1,
+                fill_price=256000,
+                fill_volume=10,
+                open_interest=0,
+            ),
+        ],
+    )
+
+
+NNF_FIXTURES.update(
+    {
+        "bcast_mbo_mbp": encode(build_bcast_mbo_mbp()),
+        "bcast_only_mbp": encode(build_bcast_only_mbp()),
+        "bcast_ticker": encode(build_bcast_ticker()),
+    }
+)

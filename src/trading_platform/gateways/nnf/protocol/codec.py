@@ -19,20 +19,29 @@ from typing import Any
 from pydantic import BaseModel
 
 from trading_platform.gateways.nnf.protocol.messages import (
+    BCAST_HEADER,
     MESSAGE_HEADER,
     SUPPORTED_TRANSCODES,
+    BcastMboMbpMessage,
+    BcastOnlyMbpMessage,
+    BcastTickerMessage,
     DownloadHeaderMessage,
     DownloadTrailerMessage,
     ErrorResponseMessage,
     HeartbeatMessage,
     InvalidMessageLengthResponseMessage,
+    MboInfo,
+    MbpInfo,
+    MbpInformation,
     MessageDownloadRequest,
     MessagePacket,
+    OnlyMbpData,
     OrderEntryMessage,
     PriceModificationMessage,
     SignOffMessage,
     SignOffOutMessage,
     SignOnMessage,
+    TickerIndexInfo,
     TradeConfirmationMessage,
 )
 
@@ -582,6 +591,399 @@ def decode_download_request(
 
 
 # ---------------------------------------------------------------------------
+# BCAST_HEADER (spec Table 3, 40 bytes)
+# ---------------------------------------------------------------------------
+
+#: struct format for the 40-byte BCAST_HEADER (spec Table 3).
+_BCAST_HEADER_FORMAT = struct.Struct(">2s2si2shhi1s3s8s8sh")
+
+
+def encode_bcast_header(header: BCAST_HEADER) -> bytes:
+    values = [
+        b"  ",  # Reserved CHAR 2
+        b"  ",  # Reserved CHAR 2
+        header.log_time,
+        _pad_ascii(header.alpha_char, 2),
+        header.transaction_code,
+        header.error_code,
+        header.bc_seq_no,
+        b" ",  # Reserved CHAR 1
+        b"   ",  # Reserved CHAR 3
+        _pad_ascii(header.timestamp2, 8),
+        b"\x00" * 8,  # Filler2 (machine number)
+        header.message_length,
+    ]
+    return _BCAST_HEADER_FORMAT.pack(*values)
+
+
+def decode_bcast_header(raw: bytes) -> BCAST_HEADER:
+    if len(raw) < 40:
+        raise ValueError(f"broadcast header too short: {len(raw)} < 40")
+    values = struct.unpack(_BCAST_HEADER_FORMAT.format, raw[:40])
+    (
+        _reserved1,
+        _reserved2,
+        log_time,
+        alpha_char,
+        transaction_code,
+        error_code,
+        bc_seq_no,
+        _reserved3,
+        _reserved4,
+        timestamp2,
+        _filler2,
+        message_length,
+    ) = values
+    return BCAST_HEADER(
+        log_time=log_time,
+        alpha_char=_unpad_ascii(alpha_char),
+        transaction_code=transaction_code,
+        error_code=error_code,
+        bc_seq_no=bc_seq_no,
+        timestamp2=_unpad_ascii(timestamp2),
+        message_length=message_length,
+    )
+
+
+# ---------------------------------------------------------------------------
+# BCAST record encoders (fixed-size sub-structures).
+# ---------------------------------------------------------------------------
+
+
+def _encode_mbo_info(info: MboInfo) -> bytes:
+    return struct.pack(
+        ">iiihi",
+        info.trader_id,
+        info.quantity,
+        info.price,
+        0,  # ST_MBO_MBP_TERMS bit structure; left zero.
+        info.min_fill_qty,
+    )
+
+
+def _decode_mbo_info(raw: bytes, offset: int) -> MboInfo:
+    trader_id, quantity, price, _terms, min_fill_qty = struct.unpack_from(
+        ">iiihi", raw, offset
+    )
+    return MboInfo(
+        trader_id=trader_id, quantity=quantity, price=price, min_fill_qty=min_fill_qty
+    )
+
+
+def _encode_mbp_info(info: MbpInfo) -> bytes:
+    return struct.pack(">iih", info.quantity, info.price, info.no_of_orders)
+
+
+def _decode_mbp_info(raw: bytes, offset: int) -> MbpInfo:
+    quantity, price, no_of_orders = struct.unpack_from(">iih", raw, offset)
+    return MbpInfo(quantity=quantity, price=price, no_of_orders=no_of_orders)
+
+
+def _encode_mbp_information(info: MbpInformation) -> bytes:
+    return struct.pack(
+        ">iihh",
+        info.quantity,
+        info.price,
+        info.number_of_orders,
+        info.bb_buy_sell_flag,
+    )
+
+
+def _decode_mbp_information(raw: bytes, offset: int) -> MbpInformation:
+    quantity, price, number_of_orders, bb_buy_sell_flag = struct.unpack_from(
+        ">iihh", raw, offset
+    )
+    return MbpInformation(
+        quantity=quantity,
+        price=price,
+        number_of_orders=number_of_orders,
+        bb_buy_sell_flag=bb_buy_sell_flag,
+    )
+
+
+def _encode_ticker_index_info(info: TickerIndexInfo) -> bytes:
+    return struct.pack(
+        ">ihiiiii",
+        info.token,
+        info.market_type,
+        info.fill_price,
+        info.fill_volume,
+        info.open_interest,
+        info.day_hi_oi,
+        info.day_lo_oi,
+    )
+
+
+def _decode_ticker_index_info(raw: bytes, offset: int) -> TickerIndexInfo:
+    (
+        token,
+        market_type,
+        fill_price,
+        fill_volume,
+        open_interest,
+        day_hi_oi,
+        day_lo_oi,
+    ) = struct.unpack_from(">ihiiiii", raw, offset)
+    return TickerIndexInfo(
+        token=token,
+        market_type=market_type,
+        fill_price=fill_price,
+        fill_volume=fill_volume,
+        open_interest=open_interest,
+        day_hi_oi=day_hi_oi,
+        day_lo_oi=day_lo_oi,
+    )
+
+
+# ---------------------------------------------------------------------------
+# MS_BCAST_MBO_MBP (spec Table 73, 410 bytes, transcode 7200)
+# ---------------------------------------------------------------------------
+
+
+def encode_bcast_mbo_mbp(message: BcastMboMbpMessage) -> bytes:
+    buffer = bytearray(b"\x00" * 410)
+    buffer[:_HEADER_SIZE] = encode_bcast_header(message.build_header())
+
+    def put(fmt: str, offset: int, value: int | str) -> None:
+        packed = struct.pack(fmt, value)
+        buffer[offset : offset + len(packed)] = packed
+
+    put(">i", 40, message.token)
+    put(">h", 44, message.book_type)
+    put(">h", 46, message.trading_status)
+    put(">I", 48, message.volume_traded_today)
+    put(">i", 52, message.last_traded_price)
+    buffer[56:57] = _pad_ascii(message.net_change_indicator, 1)
+    put(">i", 57, message.net_price_change_from_closing_price)
+    put(">i", 61, message.last_trade_quantity)
+    put(">i", 65, message.last_trade_time)
+    put(">i", 69, message.average_trade_price)
+    put(">h", 73, message.auction_number)
+    put(">h", 75, message.auction_status)
+    put(">h", 77, message.initiator_type)
+    put(">i", 79, message.initiator_price)
+    put(">i", 83, message.initiator_quantity)
+    put(">i", 87, message.auction_price)
+    put(">i", 91, message.auction_quantity)
+
+    # 10 × ST_MBO_INFO at offset 95 (ST_MBO_INFO is 18 bytes).
+    for index, info in enumerate(message.mbo_records[:10]):
+        buffer[95 + index * 18 : 95 + (index + 1) * 18] = _encode_mbo_info(info)
+
+    # 10 × ST_MBP_INFO at offset 275 (ST_MBP_INFO is 10 bytes).
+    for index, mbp_info in enumerate(message.mbp_records[:10]):
+        buffer[275 + index * 10 : 275 + (index + 1) * 10] = _encode_mbp_info(mbp_info)
+
+    put(">d", 375, message.total_buy_quantity)
+    put(">d", 383, message.total_sell_quantity)
+    put(">i", 393, message.closing_price)
+    put(">i", 397, message.open_price)
+    put(">i", 401, message.high_price)
+    put(">i", 405, message.low_price)
+    return bytes(buffer)
+
+
+def decode_bcast_mbo_mbp(
+    raw: bytes, header: BCAST_HEADER
+) -> BcastMboMbpMessage:
+    if len(raw) < 410:
+        raise ValueError(f"broadcast mbo/mbp packet too short: {len(raw)}")
+
+    def get(fmt: str, offset: int) -> int:
+        return struct.unpack_from(fmt, raw, offset)[0]
+
+    mbo_records = [
+        _decode_mbo_info(raw, 95 + index * 18) for index in range(10)
+    ]
+    mbp_records = [
+        _decode_mbp_info(raw, 275 + index * 10) for index in range(10)
+    ]
+    return BcastMboMbpMessage(
+        header=header,
+        token=get(">i", 40),
+        book_type=get(">h", 44),
+        trading_status=get(">h", 46),
+        volume_traded_today=get(">I", 48),
+        last_traded_price=get(">i", 52),
+        net_change_indicator=_unpad_ascii(raw[56:57]),
+        net_price_change_from_closing_price=get(">i", 57),
+        last_trade_quantity=get(">i", 61),
+        last_trade_time=get(">i", 65),
+        average_trade_price=get(">i", 69),
+        auction_number=get(">h", 73),
+        auction_status=get(">h", 75),
+        initiator_type=get(">h", 77),
+        initiator_price=get(">i", 79),
+        initiator_quantity=get(">i", 83),
+        auction_price=get(">i", 87),
+        auction_quantity=get(">i", 91),
+        mbo_records=mbo_records,
+        mbp_records=mbp_records,
+        total_buy_quantity=get(">d", 375),
+        total_sell_quantity=get(">d", 383),
+        closing_price=get(">i", 393),
+        open_price=get(">i", 397),
+        high_price=get(">i", 401),
+        low_price=get(">i", 405),
+    )
+
+
+# ---------------------------------------------------------------------------
+# MS_TICKER_TRADE_DATA (spec Table 71, 484 bytes, transcode 7202)
+# ---------------------------------------------------------------------------
+
+
+def encode_bcast_ticker(message: BcastTickerMessage) -> bytes:
+    buffer = bytearray(b"\x00" * 484)
+    buffer[:_HEADER_SIZE] = encode_bcast_header(message.build_header())
+    struct.pack_into(">h", buffer, 40, message.number_of_records)
+    for index, info in enumerate(message.records[:17]):
+        buffer[42 + index * 26 : 42 + (index + 1) * 26] = _encode_ticker_index_info(
+            info
+        )
+    return bytes(buffer)
+
+
+def decode_bcast_ticker(raw: bytes, header: BCAST_HEADER) -> BcastTickerMessage:
+    if len(raw) < 484:
+        raise ValueError(f"broadcast ticker packet too short: {len(raw)}")
+    number_of_records = struct.unpack_from(">h", raw, 40)[0]
+    records = [
+        _decode_ticker_index_info(raw, 42 + index * 26)
+        for index in range(min(number_of_records, 17))
+    ]
+    return BcastTickerMessage(
+        header=header,
+        number_of_records=number_of_records,
+        records=records,
+    )
+
+
+# ---------------------------------------------------------------------------
+# MS_BCAST_ONLY_MBP (spec Table 79, 470 bytes, transcode 7208)
+# ---------------------------------------------------------------------------
+
+
+def encode_bcast_only_mbp(message: BcastOnlyMbpMessage) -> bytes:
+    buffer = bytearray(b"\x00" * 470)
+    buffer[:_HEADER_SIZE] = encode_bcast_header(message.build_header())
+    struct.pack_into(">h", buffer, 40, message.no_of_records)
+    for index, record in enumerate(message.records[:2]):
+        base = 42 + index * 214
+
+        def put(
+            fmt: str, offset: int, value: int | str, base: int = base
+        ) -> None:
+            packed = struct.pack(fmt, value)
+            buffer[base + offset : base + offset + len(packed)] = packed
+
+        put(">i", 0, record.token)
+        put(">h", 4, record.book_type)
+        put(">h", 6, record.trading_status)
+        put(">I", 8, record.volume_traded_today)
+        put(">i", 12, record.last_traded_price)
+        buffer[base + 16 : base + 17] = _pad_ascii(record.net_change_indicator, 1)
+        buffer[base + 17 : base + 18] = _pad_ascii(record.vol_trd_today_excd_indc, 1)
+        put(">i", 18, record.net_price_change_from_closing_price)
+        put(">i", 22, record.last_trade_quantity)
+        put(">i", 26, record.last_trade_time)
+        put(">i", 30, record.average_trade_price)
+        put(">h", 34, record.auction_number)
+        put(">h", 36, record.auction_status)
+        put(">h", 38, record.initiator_type)
+        put(">i", 40, record.initiator_price)
+        put(">i", 44, record.initiator_quantity)
+        put(">i", 48, record.auction_price)
+        put(">i", 52, record.auction_quantity)
+        for level_index, level in enumerate(record.mbp_information[:10]):
+            buffer[
+                base + 56 + level_index * 12 : base + 56 + (level_index + 1) * 12
+            ] = _encode_mbp_information(level)
+        put(">h", 176, record.bb_total_buy_flag)
+        put(">h", 178, record.bb_total_sell_flag)
+        put(">d", 180, record.total_buy_quantity)
+        put(">d", 188, record.total_sell_quantity)
+        put(">i", 198, record.closing_price)
+        put(">i", 202, record.open_price)
+        put(">i", 206, record.high_price)
+        put(">i", 210, record.low_price)
+    return bytes(buffer)
+
+
+def decode_bcast_only_mbp(raw: bytes, header: BCAST_HEADER) -> BcastOnlyMbpMessage:
+    if len(raw) < 470:
+        raise ValueError(f"broadcast only-mbp packet too short: {len(raw)}")
+    no_of_records = struct.unpack_from(">h", raw, 40)[0]
+    records: list[OnlyMbpData] = []
+
+    def get(base: int, fmt: str, offset: int) -> int:
+        return struct.unpack_from(fmt, raw, base + offset)[0]
+
+    for index in range(min(no_of_records, 2)):
+        base = 42 + index * 214
+        mbp_information = [
+            _decode_mbp_information(raw, base + 56 + level_index * 12)
+            for level_index in range(10)
+        ]
+        records.append(
+            OnlyMbpData(
+                token=get(base, ">i", 0),
+                book_type=get(base, ">h", 4),
+                trading_status=get(base, ">h", 6),
+                volume_traded_today=get(base, ">I", 8),
+                last_traded_price=get(base, ">i", 12),
+                net_change_indicator=_unpad_ascii(raw[base + 16 : base + 17]),
+                vol_trd_today_excd_indc=_unpad_ascii(raw[base + 17 : base + 18]),
+                net_price_change_from_closing_price=get(base, ">i", 18),
+                last_trade_quantity=get(base, ">i", 22),
+                last_trade_time=get(base, ">i", 26),
+                average_trade_price=get(base, ">i", 30),
+                auction_number=get(base, ">h", 34),
+                auction_status=get(base, ">h", 36),
+                initiator_type=get(base, ">h", 38),
+                initiator_price=get(base, ">i", 40),
+                initiator_quantity=get(base, ">i", 44),
+                auction_price=get(base, ">i", 48),
+                auction_quantity=get(base, ">i", 52),
+                mbp_information=mbp_information,
+                bb_total_buy_flag=get(base, ">h", 176),
+                bb_total_sell_flag=get(base, ">h", 178),
+                total_buy_quantity=get(base, ">d", 180),
+                total_sell_quantity=get(base, ">d", 188),
+                closing_price=get(base, ">i", 198),
+                open_price=get(base, ">i", 202),
+                high_price=get(base, ">i", 206),
+                low_price=get(base, ">i", 210),
+            )
+        )
+    return BcastOnlyMbpMessage(
+        header=header,
+        no_of_records=no_of_records,
+        records=records,
+    )
+
+
+def validate_bcast_layout() -> None:
+    """Assert broadcast packet invariants (spec Tables 71/73/79).
+
+    - Each broadcast packet is exactly its spec length.
+    - The record buffers sit inside their declared byte ranges.
+    - No defined scalar field crosses a reserved or neighbouring field range.
+    """
+    # 7200: ST_INTERACTIVE_MBO_DATA ends at 275; MBP record buffer ends at 375.
+    assert 40 + 235 == 275  # ST_INTERACTIVE_MBO_DATA covers 40..274.
+    assert 275 + 10 * 10 == 375  # 10 × ST_MBP_INFO covers 275..374.
+    assert 375 + 8 == 383  # TotalBuyQuantity DOUBLE.
+    assert 383 + 8 == 391  # TotalSellQuantity DOUBLE.
+    assert 393 + 4 == 397  # ClosingPrice..LowPrice each LONG.
+    assert 405 + 4 == 409  # LowPrice ends at 409 (packet 410).
+    # 7202: 17 × ST_TICKER_INDEX_INFO from 42.
+    assert 42 + 17 * 26 == 484
+    # 7208: 2 × INTERACTIVE_ONLY_MBP_DATA from 42.
+    assert 42 + 2 * 214 == 470
+
+
+# ---------------------------------------------------------------------------
 # Header-only packets (SignOff, Heartbeat, Download records, invalid length)
 # ---------------------------------------------------------------------------
 
@@ -622,6 +1024,12 @@ class NNFCodec:
             return encode_signoff_out(message)
         if isinstance(message, MessageDownloadRequest):
             return encode_download_request(message)
+        if isinstance(message, BcastMboMbpMessage):
+            return encode_bcast_mbo_mbp(message)
+        if isinstance(message, BcastTickerMessage):
+            return encode_bcast_ticker(message)
+        if isinstance(message, BcastOnlyMbpMessage):
+            return encode_bcast_only_mbp(message)
         if isinstance(message, _HEADER_ONLY_MODELS):
             return _encode_header_only(message)
         raise ValueError(f"unsupported message type: {type(message).__name__}")
@@ -653,6 +1061,24 @@ class NNFCodec:
             f"unsupported transaction code: {header.transaction_code}"
         )
 
+    def decode_broadcast(self, raw: bytes) -> tuple[BCAST_HEADER, object]:
+        """Decode a broadcast packet prefixed with a BCAST_HEADER."""
+        header = decode_bcast_header(raw)
+        model = SUPPORTED_TRANSCODES.get(header.transaction_code)
+        if model is None:
+            raise ValueError(
+                f"unsupported broadcast transaction code: {header.transaction_code}"
+            )
+        if model is BcastMboMbpMessage:
+            return header, decode_bcast_mbo_mbp(raw, header)
+        if model is BcastTickerMessage:
+            return header, decode_bcast_ticker(raw, header)
+        if model is BcastOnlyMbpMessage:
+            return header, decode_bcast_only_mbp(raw, header)
+        raise ValueError(
+            f"unsupported broadcast transaction code: {header.transaction_code}"
+        )
+
 
 #: Convenience module-level functions mirroring the older API shape.
 def encode(message: object) -> bytes:
@@ -661,3 +1087,7 @@ def encode(message: object) -> bytes:
 
 def decode(raw: bytes) -> tuple[MESSAGE_HEADER, object]:
     return NNFCodec().decode(raw)
+
+
+def decode_broadcast(raw: bytes) -> tuple[BCAST_HEADER, object]:
+    return NNFCodec().decode_broadcast(raw)

@@ -22,7 +22,13 @@ from __future__ import annotations
 
 from trading_platform.gateways.nnf.adapter import NNFAdapter, OfflineTransport
 from trading_platform.gateways.nnf.fixtures import NNF_FIXTURES
-from trading_platform.gateways.nnf.loopback import FakeExchangeServer, LoopbackTransport
+from trading_platform.gateways.nnf.loopback import (
+    BroadcastInstrumentConfig,
+    FakeBroadcastServer,
+    FakeExchangeServer,
+    LoopbackBroadcastTransport,
+    LoopbackTransport,
+)
 from trading_platform.gateways.nnf.protocol.codec import NNFCodec, decode, encode
 from trading_platform.gateways.nnf.protocol.messages import (
     OrderEntryMessage,
@@ -42,4 +48,7 @@ __all__ = [
     "OfflineTransport",
     "FakeExchangeServer",
     "LoopbackTransport",
+    "BroadcastInstrumentConfig",
+    "FakeBroadcastServer",
+    "LoopbackBroadcastTransport",
 ]
