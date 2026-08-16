@@ -44,16 +44,19 @@ Ground truth: `/tmp/opencode/nnf_protocol.txt` (extracted from
 - [x] Kill switch request / response.
 - [ ] Order limit update (interactive).
 
-### Chapter 5 — Spread order and trade management (missing)
+### Chapter 5 — Spread order and trade management (implemented)
 
-- [ ] `MS_SPD_OE_REQUEST` (480 bytes) covering spread order entry (2100), spread order
-  modification (2106/2118), spread order cancel (2124), plus response transcodes.
-- [ ] `MS_SPD_MKT_INFO` (7211) spread market-by-price broadcast.
+- [x] `MS_SPD_OE_REQUEST` (480 bytes) covering spread order entry (2100), spread order
+  modification (2106/2118), spread order cancel (2124), plus response transcodes
+  (2102/2104, 2124-2127, 2130-2133, 2136, 2155/2156, 20408-20416).
+- [x] `MS_SPD_MKT_INFO` (7211) spread market-by-price broadcast (204 bytes, five
+  level buy/sell, total order volume, price differences).
+- [x] Enhanced spread MBP `BCAST_ENHNCD_SPD_MBP_DELTA` (17211, 248 bytes).
 - [ ] Spread combination master update broadcast (7307-family spread table 94 area).
 
-### Chapter 6 — 2L/3L order and trade management (missing)
+### Chapter 6 — 2L/3L order and trade management (implemented)
 
-- [ ] 2L/3L order entry via `MS_SPD_OE_REQUEST` (2102, 2104) and responses.
+- [x] 2L/3L order entry via `MS_SPD_OE_REQUEST` (2102, 2104) and responses.
 
 ### Chapter 7 — Unsolicited messages (partial)
 
@@ -83,7 +86,8 @@ Ground truth: `/tmp/opencode/nnf_protocol.txt` (extracted from
 - [ ] Multiple index broadcast (7203/17203).
 - [ ] Industry index broadcast (7204-family).
 - [ ] Global indices and contracts broadcast.
-- [ ] Spread market-by-price (7211).
+- [x] Spread market-by-price (7211).
+- [ ] Spread combination master update broadcast.
 - [ ] Underlying open interest (7130).
 - [ ] Limit price protection ranges (7220).
 - [ ] Reference price broadcast (7338).
@@ -139,6 +143,9 @@ Ground truth: `/tmp/opencode/nnf_protocol.txt` (extracted from
   5744/5745, 5738/5739, 5427/5428/5483/5484.  *committed*. Remaining: reset userid
   5584/5585.
 - **Phase F** — Ch 5/6 spread + 2L/3L: MS_SPD_OE_REQUEST family + 7211 + spread master.
+  Committed: spread order family (2100/2102/2104/2106/2118 + confirmations), spread
+  MBP 7211 + enhanced 17211, loopback confirmations, broadcast streaming, provider
+  spread cache. Remaining: spread combination master update broadcast.
 - **Phase G** — Ch 7/8/10/14/15: freeze, OI/violation, bhavcopy (1833 family), encryption
   pluggable transform, give-up, immediate ack.
 

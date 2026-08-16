@@ -95,6 +95,9 @@ from trading_platform.gateways.nnf.protocol.messages import (
     SecurityMasterUpdateMessage,
     SignOffOutMessage,
     SignOnMessage,
+    SpdMbpLevel,
+    SpdOrderEntryMessage,
+    SpreadMbpMessage,
     SystemInfoDataMessage,
     TickerIndexInfo,
     TradeCancellationOutMessage,
@@ -398,6 +401,12 @@ class FakeExchangeServer:
             return None
         if transcode == 2000:
             return self._order_entry_response(message)
+        if transcode in (2100, 2102, 2104):
+            return self._spread_order_entry_response(message)
+        if transcode == 2106:
+            return self._spread_order_cancellation_response(message)
+        if transcode == 2118:
+            return self._spread_order_modification_response(message)
         if transcode == 2040:
             return self._order_modification_response(message)
         if transcode == 2070:
@@ -862,6 +871,110 @@ class FakeExchangeServer:
             price=getattr(message, "price", 0),
             volume=getattr(message, "volume", 0),
             total_volume_remaining=getattr(message, "volume", 0),
+        )
+
+    def _spread_order_entry_response(self, message: object) -> object:
+        """Accept a spread order entry (2100/2102/2104) with a spread confirmation."""
+        if self.reject_order_entries:
+            return OrderErrorMessage(
+                header=MESSAGE_HEADER(
+                    transaction_code=2231,
+                    message_length=316,
+                    error_code=9,
+                ),
+                order_number=getattr(message, "order_number", 0),
+                reason_code=1,
+            )
+        order_number = self._next_order_number
+        self._next_order_number += 1
+        self._orders[order_number] = _OrderState(
+            order_number=order_number,
+            token_no=getattr(message, "token_no", 0),
+            price=getattr(message, "price", 0),
+            volume=getattr(message, "volume", 0),
+            remaining=getattr(message, "volume", 0),
+            client_ref=order_number,
+            trader_id=getattr(message, "trader_id", 0),
+        )
+        request = (
+            message
+            if isinstance(message, SpdOrderEntryMessage)
+            else SpdOrderEntryMessage(header=MESSAGE_HEADER(transaction_code=2100))
+        )
+        confirmation_code = {
+            2100: 2124,
+            2102: 2125,
+            2104: 2126,
+        }.get(
+            getattr(message, "header", MESSAGE_HEADER(transaction_code=2100))
+            .transaction_code,
+            2124,
+        )
+        return SpdOrderEntryMessage(
+            header=MESSAGE_HEADER(
+                transaction_code=confirmation_code,
+                message_length=480,
+                trader_id=getattr(message, "trader_id", 0),
+            ),
+            order_number=order_number,
+            token_no=getattr(message, "token_no", 0),
+            price=getattr(message, "price", 0),
+            volume=getattr(message, "volume", 0),
+            total_volume_remaining=getattr(message, "volume", 0),
+            price_diff=getattr(request, "price_diff", 0),
+            leg2=request.leg2,
+            leg3=request.leg3,
+        )
+
+    def _spread_order_cancellation_response(self, message: object) -> object:
+        """Cancel a spread order (2106) with a spread cancellation confirmation."""
+        order_number = getattr(message, "order_number", 0)
+        state = self._orders.get(order_number)
+        if state is None or state.cancelled:
+            return OrderErrorMessage(
+                header=MESSAGE_HEADER(
+                    transaction_code=2231, message_length=316, error_code=4
+                ),
+                order_number=order_number,
+                reason_code=1,
+            )
+        state.cancelled = True
+        return SpdOrderEntryMessage(
+            header=MESSAGE_HEADER(
+                transaction_code=2130,
+                message_length=480,
+                trader_id=getattr(message, "trader_id", 0),
+            ),
+            order_number=order_number,
+            token_no=getattr(message, "token_no", 0),
+            volume=getattr(message, "volume", 0),
+        )
+
+    def _spread_order_modification_response(self, message: object) -> object:
+        """Modify a spread order (2118) with a spread modification confirmation."""
+        order_number = getattr(message, "order_number", 0)
+        state = self._orders.get(order_number)
+        if state is None or state.cancelled:
+            return OrderErrorMessage(
+                header=MESSAGE_HEADER(
+                    transaction_code=2231, message_length=316, error_code=4
+                ),
+                order_number=order_number,
+                reason_code=1,
+            )
+        state.price = getattr(message, "price", state.price)
+        state.volume = getattr(message, "volume", state.volume)
+        state.remaining = state.volume
+        return SpdOrderEntryMessage(
+            header=MESSAGE_HEADER(
+                transaction_code=2136,
+                message_length=480,
+                trader_id=getattr(message, "trader_id", 0),
+            ),
+            order_number=order_number,
+            token_no=getattr(message, "token_no", 0),
+            price=getattr(message, "price", state.price),
+            volume=getattr(message, "volume", state.volume),
         )
 
     def _order_modification_response(self, message: object) -> object:
@@ -1460,6 +1573,46 @@ class FakeBroadcastServer:
                 net_id=self.net_id,
             )
         )
+        if self.instruments:
+            first = self.instruments[0]
+            envelopes.append(
+                pack_broadcast_envelope(
+                    [
+                        codec.encode(
+                            SpreadMbpMessage(
+                                header=BCAST_HEADER(
+                                    transaction_code=7211,
+                                    message_length=204,
+                                    bc_seq_no=self._tick,
+                                ),
+                                token1=first.token,
+                                token2=first.token,
+                                mbp_buy=1,
+                                mbp_sell=1,
+                                traded_volume=self._volumes.get(first.token, 0),
+                                total_traded_value=0.0,
+                                mbp_buys=[
+                                    SpdMbpLevel(
+                                        no_orders=1,
+                                        volume=first.lot_size,
+                                        price=first.reference_price,
+                                    )
+                                ],
+                                mbp_sells=[
+                                    SpdMbpLevel(
+                                        no_orders=1,
+                                        volume=first.lot_size,
+                                        price=first.reference_price
+                                        + first.tick_size_paise,
+                                    )
+                                ],
+                                last_traded_price_difference=0,
+                            )
+                        )
+                    ],
+                    net_id=self.net_id,
+                )
+            )
         return envelopes
 
     def _walk(self, config: BroadcastInstrumentConfig) -> None:

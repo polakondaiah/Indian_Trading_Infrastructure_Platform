@@ -54,6 +54,7 @@ from trading_platform.gateways.nnf.protocol.messages import (
     ParticipantMasterUpdateMessage,
     SecurityMasterUpdateMessage,
     SecurityStatusUpdateMessage,
+    SpreadMbpMessage,
     TraderInteractiveMessage,
 )
 from trading_platform.market_data import MarketDataProvider
@@ -91,6 +92,8 @@ class NNFBroadcastMarketDataProvider(MarketDataProvider):
         self._general_messages: list[GeneralMessageBroadcastMessage] = []
         self._trader_messages: list[TraderInteractiveMessage] = []
         self._continuity: BroadcastContMessage | None = None
+        #: Latest spread market-by-price deltas keyed by leg-1 token.
+        self._spread_mb: dict[int, SpreadMbpMessage] = {}
         #: All events published since construction (test observability).
         self.events: list[DomainEvent] = []
 
@@ -138,6 +141,9 @@ class NNFBroadcastMarketDataProvider(MarketDataProvider):
             return []
         if isinstance(message, BroadcastContMessage):
             self._continuity = message
+            return []
+        if isinstance(message, SpreadMbpMessage):
+            self._spread_mb[message.token1] = message
             return []
         raise ValueError(f"unsupported broadcast message: {type(message).__name__}")
 
@@ -429,6 +435,9 @@ class NNFBroadcastMarketDataProvider(MarketDataProvider):
 
     def get_continuity(self) -> BroadcastContMessage | None:
         return self._continuity
+
+    def get_spread_mbp(self, token: int) -> SpreadMbpMessage | None:
+        return self._spread_mb.get(token)
 
     async def subscribe(
         self, consumer: Callable[[DomainEvent], Awaitable[None]]

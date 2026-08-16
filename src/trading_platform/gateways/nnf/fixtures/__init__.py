@@ -65,6 +65,11 @@ from trading_platform.gateways.nnf.protocol.messages import (
     SecurityStatusUpdateMessage,
     SignOffMessage,
     SignOnMessage,
+    SpdLegInfo,
+    SpdMbpLevel,
+    SpdOrderEntryMessage,
+    SpdTotalOrderVolume,
+    SpreadMbpMessage,
     SystemInfoDataMessage,
     SystemInfoRequestMessage,
     TickerIndexInfo,
@@ -921,6 +926,78 @@ def build_user_addr_unlock_request() -> UserAddrUnlockRequest:
     )
 
 
+def build_spd_order_entry() -> SpdOrderEntryMessage:
+    """A synthetic spread order entry request (SP_BOARD_LOT_IN 2100, 480 bytes)."""
+    return SpdOrderEntryMessage(
+        header=MESSAGE_HEADER(transaction_code=2100, message_length=480),
+        trader_id=7,
+        token_no=100,
+        buy_sell_indicator=1,
+        volume=75,
+        price=12000,
+        broker_id="BR001",
+        price_diff=100,
+        leg2=SpdLegInfo(
+            token=200,
+            instrument_name="OPTIDX",
+            symbol="NIFTY",
+            buy_sell_indicator=2,
+            volume=25,
+            price=12100,
+        ),
+        leg3=SpdLegInfo(
+            token=300,
+            instrument_name="OPTIDX",
+            symbol="NIFTY",
+            buy_sell_indicator=1,
+            volume=25,
+            price=11900,
+        ),
+    )
+
+
+def build_spd_order_confirmation() -> SpdOrderEntryMessage:
+    """A synthetic spread order confirmation (SP_ORDER_CONFIRMATION 2124, 480 bytes)."""
+    return SpdOrderEntryMessage(
+        header=MESSAGE_HEADER(transaction_code=2124, message_length=480),
+        trader_id=7,
+        token_no=100,
+        order_number=1,
+        volume=75,
+        price=12000,
+        leg2=SpdLegInfo(token=200, buy_sell_indicator=2, volume=25, price=12100),
+        leg3=SpdLegInfo(token=300, buy_sell_indicator=1, volume=25, price=11900),
+    )
+
+
+def build_spread_mbp() -> SpreadMbpMessage:
+    """A synthetic spread market-by-price delta (7211, 204 bytes)."""
+    return SpreadMbpMessage(
+        header=BCAST_HEADER(transaction_code=7211, message_length=204, bc_seq_no=12),
+        token1=100,
+        token2=200,
+        mbp_buy=5,
+        mbp_sell=4,
+        last_active_time=0,
+        traded_volume=1000,
+        total_traded_value=1200000.0,
+        mbp_buys=[
+            SpdMbpLevel(no_orders=2, volume=75, price=12000),
+            SpdMbpLevel(no_orders=3, volume=100, price=12005),
+        ],
+        mbp_sells=[
+            SpdMbpLevel(no_orders=1, volume=50, price=12010),
+            SpdMbpLevel(no_orders=2, volume=60, price=12015),
+        ],
+        total_order_volume=SpdTotalOrderVolume(buy=175.0, sell=110.0),
+        open_price_difference=100,
+        day_high_price_difference=200,
+        day_low_price_difference=50,
+        last_traded_price_difference=120,
+        last_update_time=0,
+    )
+
+
 NNF_FIXTURES.update(
     {
         "bcast_mbo_mbp": encode(build_bcast_mbo_mbp()),
@@ -947,6 +1024,9 @@ NNF_FIXTURES.update(
         "col_user_status_change": encode(build_col_user_status_change()),
         "user_trd_mod_status_change": encode(build_user_trd_mod_status_change()),
         "user_addr_unlock_request": encode(build_user_addr_unlock_request()),
+        "spd_order_entry": encode(build_spd_order_entry()),
+        "spd_order_confirmation": encode(build_spd_order_confirmation()),
+        "spd_mbp": encode(build_spread_mbp()),
     }
 )
 

@@ -1467,6 +1467,154 @@ class BoxSignOffMessage(MessagePacket):
 
 
 # ---------------------------------------------------------------------------
+# Chapter 5/6: spread order entry (MS_SPD_OE_REQUEST, Tables 32/33, 480 bytes)
+# ---------------------------------------------------------------------------
+
+
+class SpdLegInfo(BaseModel):
+    """Spread leg order details (MS_SPD_LEG_INFO, Table 33, 80 bytes).
+
+    Used for spread leg 2 and leg 3 of :class:`SpdOrderEntryMessage`. The
+    CONTRACT_DESC (Table 27) is inlined as the four contract sub-fields plus
+    token; bit-flag structures are left reserved.
+    """
+
+    model_config = ConfigDict(validate_assignment=True)
+
+    token: int = 0
+    instrument_name: str = ""
+    symbol: str = ""
+    expiry_date: int = 0
+    strike_price: int = 0
+    option_type: str = ""
+    ca_level: int = 0
+    op_broker_id: str = ""
+    order_type: int = 0
+    buy_sell_indicator: int = 0
+    disclosed_volume: int = 0
+    disclosed_volume_remaining: int = 0
+    total_volume_remaining: int = 0
+    volume: int = 0
+    volume_filled_today: int = 0
+    price: int = 0
+    trigger_price: int = 0
+    minimum_fill: int = 0
+    open_close: str = ""
+
+    packet_length: ClassVar[int] = 80
+
+
+class SpdOrderEntryMessage(OrderEntryMessage):
+    """Spread order entry/mod/cancel/confirmation (SPD family, 480 bytes).
+
+    Uses the full MS_SPD_OE_REQUEST layout (spec Tables 32/33): a primary leg
+    at offsets 40-319 (sharing the MS_OE_REQUEST field names), the price
+    differential (PriceDiff LONG @316) and legs 2/3 (MS_SPD_LEG_INFO, 80 bytes
+    each at 320 and 400). Serves transcodes 2100/2102/2104/2106/2118/2124-
+    2136 etc., which all share this layout.
+    """
+
+    start_alpha: str = ""
+    end_alpha: str = ""
+    price_diff: int = 0
+    leg2: SpdLegInfo = SpdLegInfo()
+    leg3: SpdLegInfo = SpdLegInfo()
+
+    packet_length: ClassVar[int] = 480
+    transaction_code: ClassVar[int] = 2100
+
+
+# ---------------------------------------------------------------------------
+# Chapter 9 broadcast: spread market-by-price (MS_SPD_MKT_INFO 7211/17211)
+# ---------------------------------------------------------------------------
+
+
+class SpdMbpLevel(BaseModel):
+    """One spread MBP level (MbpBuys/MbpSells, Table 95, 10 bytes)."""
+
+    model_config = ConfigDict(validate_assignment=True)
+
+    no_orders: int = 0
+    volume: int = 0
+    price: int = 0
+
+    packet_length: ClassVar[int] = 10
+
+
+class EnhancedSpdMbpLevel(BaseModel):
+    """One enhanced spread MBP level (Table 95_A, 14 bytes)."""
+
+    model_config = ConfigDict(validate_assignment=True)
+
+    no_orders: int = 0
+    volume: int = 0
+    price: int = 0
+
+    packet_length: ClassVar[int] = 14
+
+
+class SpdTotalOrderVolume(BaseModel):
+    """Total order volume buy/sell (Table 97, 16 bytes)."""
+
+    model_config = ConfigDict(validate_assignment=True)
+
+    buy: float = 0.0
+    sell: float = 0.0
+
+    packet_length: ClassVar[int] = 16
+
+
+class SpreadMbpMessage(BroadcastPacket):
+    """Spread market-by-price delta (BCAST_SPD_MBP_DELTA 7211, 204 bytes).
+
+    Carries the two spread legs and five best buy/sell levels (Table 94).
+    """
+
+    token1: int = 0
+    token2: int = 0
+    mbp_buy: int = 0
+    mbp_sell: int = 0
+    last_active_time: int = 0
+    traded_volume: int = 0
+    total_traded_value: float = 0.0
+    mbp_buys: list[SpdMbpLevel] = []
+    mbp_sells: list[SpdMbpLevel] = []
+    total_order_volume: SpdTotalOrderVolume = SpdTotalOrderVolume()
+    open_price_difference: int = 0
+    day_high_price_difference: int = 0
+    day_low_price_difference: int = 0
+    last_traded_price_difference: int = 0
+    last_update_time: int = 0
+
+    packet_length: ClassVar[int] = 204
+
+
+class EnhancedSpreadMbpMessage(BroadcastPacket):
+    """Enhanced spread market-by-price delta (BCAST_ENHNCD_SPD_MBP_DELTA 17211, 248 bytes).
+
+    Co-existence variant with larger volume/value fields (Table 94_A).
+    """
+
+    token1: int = 0
+    token2: int = 0
+    mbp_buy: int = 0
+    mbp_sell: int = 0
+    last_active_time: int = 0
+    traded_volume: int = 0
+    total_traded_value: float = 0.0
+    mbp_buys: list[EnhancedSpdMbpLevel] = []
+    mbp_sells: list[EnhancedSpdMbpLevel] = []
+    total_order_volume: SpdTotalOrderVolume = SpdTotalOrderVolume()
+    open_price_difference: int = 0
+    day_high_price_difference: int = 0
+    day_low_price_difference: int = 0
+    last_traded_price_difference: int = 0
+    last_update_time: int = 0
+
+    packet_length: ClassVar[int] = 248
+
+
+# ---------------------------------------------------------------------------
 # Chapter 13 CM-BM: limits, reset, unlock (spec Tables 110-123)
 # ---------------------------------------------------------------------------
 
@@ -1658,7 +1806,29 @@ SUPPORTED_TRANSCODES: dict[int, type[BaseModel]] = {
      # Chapter 4 batch cancel and kill switch (both MS_OE_REQUEST layout)
      9002: BatchOrderCancelMessage,
      2062: KillSwitchMessage,
-    # Message download
+     # Chapter 5/6 spread order family (all MS_SPD_OE_REQUEST 480 bytes)
+     2100: SpdOrderEntryMessage,
+     2102: SpdOrderEntryMessage,
+     2104: SpdOrderEntryMessage,
+     2106: SpdOrderEntryMessage,
+     2118: SpdOrderEntryMessage,
+     2124: SpdOrderEntryMessage,
+     2125: SpdOrderEntryMessage,
+     2126: SpdOrderEntryMessage,
+     2127: SpdOrderEntryMessage,
+     2130: SpdOrderEntryMessage,
+     2131: SpdOrderEntryMessage,
+     2132: SpdOrderEntryMessage,
+     2133: SpdOrderEntryMessage,
+     2136: SpdOrderEntryMessage,
+     2155: SpdOrderEntryMessage,
+     2156: SpdOrderEntryMessage,
+     20408: SpdOrderEntryMessage,
+     20410: SpdOrderEntryMessage,
+     20412: SpdOrderEntryMessage,
+     20414: SpdOrderEntryMessage,
+     20416: SpdOrderEntryMessage,
+     # Message download
     7000: MessageDownloadRequest,
     7011: DownloadHeaderMessage,
     7021: DownloadDataMessage,
@@ -1682,6 +1852,9 @@ SUPPORTED_TRANSCODES: dict[int, type[BaseModel]] = {
      6501: GeneralMessageBroadcastMessage,
      5294: BroadcastContMessage,
      5295: TraderInteractiveMessage,
+     # Chapter 9 broadcast: spread market-by-price
+     7211: SpreadMbpMessage,
+     17211: EnhancedSpreadMbpMessage,
      # Chapter 11 direct interface login sequence
      2400: GrRequestMessage,
      2401: GrResponseMessage,

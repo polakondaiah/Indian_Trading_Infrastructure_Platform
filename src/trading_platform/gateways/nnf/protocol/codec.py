@@ -39,6 +39,8 @@ from trading_platform.gateways.nnf.protocol.messages import (
     DownloadDataMessage,
     DownloadHeaderMessage,
     DownloadTrailerMessage,
+    EnhancedSpdMbpLevel,
+    EnhancedSpreadMbpMessage,
     ErrorResponseMessage,
     ExchangePortfolioRequestMessage,
     ExchangePortfolioResponseMessage,
@@ -69,6 +71,11 @@ from trading_platform.gateways.nnf.protocol.messages import (
     SignOffMessage,
     SignOffOutMessage,
     SignOnMessage,
+    SpdLegInfo,
+    SpdMbpLevel,
+    SpdOrderEntryMessage,
+    SpdTotalOrderVolume,
+    SpreadMbpMessage,
     SystemInfoDataMessage,
     SystemInfoRequestMessage,
     TickerIndexInfo,
@@ -348,6 +355,188 @@ def decode_order_entry(
             kwargs[field.name] = _unpad_ascii(chunk)
         else:
             kwargs[field.name] = struct.unpack(field.fmt, chunk)[0]
+    return model(**kwargs)
+
+
+# ---------------------------------------------------------------------------
+# Chapter 5/6 spread order entry (MS_SPD_OE_REQUEST, Tables 32/33, 480 bytes)
+# ---------------------------------------------------------------------------
+
+#: Leg-1 fields of MS_SPD_OE_REQUEST (offsets 40..319). Shares names with
+#: MS_OE_REQUEST; OpBrokerId1 sits at offset 86 and Start/EndAlpha at 50/52.
+_SPD_LEG1_FIELDS = [
+    _Field("participant_type", "s", 1, 40),
+    _Field("competitor_period", ">h", 2, 42),
+    _Field("solicitor_period", ">h", 2, 44),
+    _Field("modified_cancelled_by", "s", 1, 46),
+    _Field("reason_code", ">h", 2, 48),
+    _Field("start_alpha", "2s", 2, 50),
+    _Field("end_alpha", "2s", 2, 52),
+    _Field("token_no", ">i", 4, 54),
+    # CONTRACT_DESC (Table 27) at 58.
+    _Field("instrument_name", "6s", 6, 58),
+    _Field("symbol", "10s", 10, 64),
+    _Field("expiry_date", ">i", 4, 74),
+    _Field("strike_price", ">i", 4, 78),
+    _Field("option_type", "2s", 2, 82),
+    _Field("ca_level", ">h", 2, 84),
+    _Field("counter_party_broker_id", "5s", 5, 86),
+    _Field("order_type", ">h", 2, 96),
+    _Field("order_number", ">d", 8, 98),
+    _Field("account_number", "10s", 10, 106),
+    _Field("book_type", ">h", 2, 116),
+    _Field("buy_sell_indicator", ">h", 2, 118),
+    _Field("disclosed_volume", ">i", 4, 120),
+    _Field("disclosed_volume_remaining", ">i", 4, 124),
+    _Field("total_volume_remaining", ">i", 4, 128),
+    _Field("volume", ">i", 4, 132),
+    _Field("volume_filled_today", ">i", 4, 136),
+    _Field("price", ">i", 4, 140),
+    _Field("trigger_price", ">i", 4, 144),
+    _Field("good_till_date", ">i", 4, 148),
+    _Field("entry_date_time", ">i", 4, 152),
+    _Field("minimum_fill", ">i", 4, 156),
+    _Field("last_modified", ">i", 4, 160),
+    _Field("branch_id", ">h", 2, 166),
+    _Field("trader_id", ">i", 4, 168),
+    _Field("broker_id", "5s", 5, 172),
+    _Field("open_close", "s", 1, 201),
+    _Field("settlor", "12s", 12, 202),
+    _Field("pro_client_indicator", ">h", 2, 214),
+    _Field("settlement_period", ">h", 2, 216),
+    _Field("nnf_field", ">d", 8, 224),
+    _Field("mkt_replay", ">q", 8, 232),
+    _Field("pan", "10s", 10, 240),
+    _Field("algo_id", ">i", 4, 250),
+    _Field("last_activity_reference", ">q", 8, 256),
+    _Field("price_diff", ">i", 4, 316),
+]
+
+#: Byte ranges in the spread packet that must remain untouched.
+_SPD_RESERVED_RANGES = [
+    (41, 1),   # Filler1
+    (47, 1),   # Filler9
+    (91, 5),   # Fillerx1 + FillerOptions1 + Fillery1
+    (164, 2),  # ST_ORDER_FLAGS bit structure
+    (177, 24),  # cOrdFiller
+    (218, 6),  # ADDITIONAL_ORDER_FLAGS + Reserved + Filler bits
+    (254, 2),  # Reserved SHORT
+    (264, 52),  # Reserved CHAR
+    (320, 80),  # MS_SPD_LEG_INFO leg 2 (handled separately)
+    (400, 80),  # MS_SPD_LEG_INFO leg 3
+]
+
+
+def _encode_spd_leg(leg: SpdLegInfo) -> bytes:
+    buffer = bytearray(b"\x00" * 80)
+    struct.pack_into(">i", buffer, 0, leg.token)
+    buffer[4:10] = _pad_ascii(leg.instrument_name, 6)
+    buffer[10:20] = _pad_ascii(leg.symbol, 10)
+    struct.pack_into(">i", buffer, 20, leg.expiry_date)
+    struct.pack_into(">i", buffer, 24, leg.strike_price)
+    buffer[28:30] = _pad_ascii(leg.option_type, 2)
+    struct.pack_into(">h", buffer, 30, leg.ca_level)
+    buffer[32:37] = _pad_ascii(leg.op_broker_id, 5)
+    struct.pack_into(">h", buffer, 38, leg.order_type)
+    struct.pack_into(">h", buffer, 40, leg.buy_sell_indicator)
+    struct.pack_into(">i", buffer, 42, leg.disclosed_volume)
+    struct.pack_into(">i", buffer, 46, leg.disclosed_volume_remaining)
+    struct.pack_into(">i", buffer, 50, leg.total_volume_remaining)
+    struct.pack_into(">i", buffer, 54, leg.volume)
+    struct.pack_into(">i", buffer, 58, leg.volume_filled_today)
+    struct.pack_into(">i", buffer, 62, leg.price)
+    struct.pack_into(">i", buffer, 66, leg.trigger_price)
+    struct.pack_into(">i", buffer, 70, leg.minimum_fill)
+    buffer[76:77] = _pad_ascii(leg.open_close, 1)
+    return bytes(buffer)
+
+
+def _decode_spd_leg(raw: bytes, offset: int) -> SpdLegInfo:
+    return SpdLegInfo(
+        token=struct.unpack_from(">i", raw, offset)[0],
+        instrument_name=_unpad_ascii(raw[offset + 4 : offset + 10]),
+        symbol=_unpad_ascii(raw[offset + 10 : offset + 20]),
+        expiry_date=struct.unpack_from(">i", raw, offset + 20)[0],
+        strike_price=struct.unpack_from(">i", raw, offset + 24)[0],
+        option_type=_unpad_ascii(raw[offset + 28 : offset + 30]),
+        ca_level=struct.unpack_from(">h", raw, offset + 30)[0],
+        op_broker_id=_unpad_ascii(raw[offset + 32 : offset + 37]),
+        order_type=struct.unpack_from(">h", raw, offset + 38)[0],
+        buy_sell_indicator=struct.unpack_from(">h", raw, offset + 40)[0],
+        disclosed_volume=struct.unpack_from(">i", raw, offset + 42)[0],
+        disclosed_volume_remaining=struct.unpack_from(">i", raw, offset + 46)[0],
+        total_volume_remaining=struct.unpack_from(">i", raw, offset + 50)[0],
+        volume=struct.unpack_from(">i", raw, offset + 54)[0],
+        volume_filled_today=struct.unpack_from(">i", raw, offset + 58)[0],
+        price=struct.unpack_from(">i", raw, offset + 62)[0],
+        trigger_price=struct.unpack_from(">i", raw, offset + 66)[0],
+        minimum_fill=struct.unpack_from(">i", raw, offset + 70)[0],
+        open_close=_unpad_ascii(raw[offset + 76 : offset + 77]),
+    )
+
+
+def validate_spd_layout() -> None:
+    """Assert MS_SPD_OE_REQUEST invariants (spec Tables 32/33).
+
+    - The packet is exactly 480 bytes (40 + 280 + 4 + 2 * 80).
+    - Leg-1 fields fit within 40..319 without overlap or overflow.
+    - Legs 2/3 sit at 320 and 400.
+    """
+    assert SpdOrderEntryMessage.packet_length == 480
+    assert SpdLegInfo.packet_length == 80
+    assert 40 + 280 + 2 * 80 == 480
+    total = 480
+    occupied: list[tuple[int, int]] = []
+    for field in _SPD_LEG1_FIELDS:
+        assert field.offset >= _HEADER_SIZE, f"{field.name} overlaps header"
+        assert field.offset + field.size <= 320, (
+            f"{field.name} exceeds leg-1 boundary"
+        )
+        occupied.append((field.offset, field.offset + field.size))
+    occupied.sort()
+    for (_, prev_end), (start, _end) in zip(occupied, occupied[1:], strict=False):
+        assert start >= prev_end, f"leg-1 fields overlap at offset {start}"
+    for start, size in _SPD_RESERVED_RANGES:
+        assert start + size <= total, "reserved range exceeds packet"
+    for start, size in _SPD_RESERVED_RANGES:
+        for field_start, field_end in occupied:
+            assert field_end <= start or field_start >= start + size, (
+                f"defined field overlaps reserved range at {start}"
+            )
+
+
+def encode_spd_order_entry(message: SpdOrderEntryMessage) -> bytes:
+    buffer = bytearray(b"\x00" * message.packet_length)
+    buffer[:_HEADER_SIZE] = encode_header(message.build_header())
+    for field in _SPD_LEG1_FIELDS:
+        value = getattr(message, field.name)
+        packed = (
+            _pad_ascii(value, field.size)
+            if isinstance(value, str)
+            else struct.pack(field.fmt, value)
+        )
+        buffer[field.offset : field.offset + field.size] = packed
+    buffer[320:400] = _encode_spd_leg(message.leg2)
+    buffer[400:480] = _encode_spd_leg(message.leg3)
+    return bytes(buffer)
+
+
+def decode_spd_order_entry(
+    raw: bytes,
+    header: MESSAGE_HEADER,
+    model: type[SpdOrderEntryMessage] = SpdOrderEntryMessage,
+) -> SpdOrderEntryMessage:
+    if len(raw) < 480:
+        raise ValueError(f"spread order entry packet too short: {len(raw)}")
+    kwargs: dict[str, Any] = {"header": header}
+    for field in _SPD_LEG1_FIELDS:
+        chunk = raw[field.offset : field.offset + field.size]
+        if _is_string_field(model, field.name):
+            kwargs[field.name] = _unpad_ascii(chunk)
+        else:
+            kwargs[field.name] = struct.unpack(field.fmt, chunk)[0]
+    kwargs["leg2"] = _decode_spd_leg(raw, 320)
+    kwargs["leg3"] = _decode_spd_leg(raw, 400)
     return model(**kwargs)
 
 
@@ -1716,6 +1905,169 @@ def decode_broadcast_cont(raw: bytes, header: BCAST_HEADER) -> BroadcastContMess
     )
 
 
+# ---------------------------------------------------------------------------
+# Chapter 9 broadcast: spread market-by-price (7211/17211, Tables 94-97)
+# ---------------------------------------------------------------------------
+
+
+def _encode_spd_mbp_level(level: SpdMbpLevel) -> bytes:
+    return struct.pack(">hii", level.no_orders, level.volume, level.price)
+
+
+def _decode_spd_mbp_level(raw: bytes, offset: int) -> SpdMbpLevel:
+    no_orders, volume, price = struct.unpack_from(">hii", raw, offset)
+    return SpdMbpLevel(no_orders=no_orders, volume=volume, price=price)
+
+
+def _encode_enhanced_spd_mbp_level(level: EnhancedSpdMbpLevel) -> bytes:
+    return struct.pack(">hqi", level.no_orders, level.volume, level.price)
+
+
+def _decode_enhanced_spd_mbp_level(raw: bytes, offset: int) -> EnhancedSpdMbpLevel:
+    no_orders, volume, price = struct.unpack_from(">hqi", raw, offset)
+    return EnhancedSpdMbpLevel(no_orders=no_orders, volume=volume, price=price)
+
+
+def encode_spread_mbp(message: SpreadMbpMessage) -> bytes:
+    buffer = bytearray(b"\x00" * 204)
+    buffer[:_HEADER_SIZE] = encode_bcast_header(message.build_header())
+    struct.pack_into(">ii", buffer, 40, message.token1, message.token2)
+    struct.pack_into(">hh", buffer, 48, message.mbp_buy, message.mbp_sell)
+    struct.pack_into(">i", buffer, 52, message.last_active_time)
+    struct.pack_into(">I", buffer, 56, message.traded_volume)
+    struct.pack_into(">d", buffer, 60, message.total_traded_value)
+    buys = list(message.mbp_buys)
+    sells = list(message.mbp_sells)
+    for index in range(5):
+        level = buys[index] if index < len(buys) else SpdMbpLevel()
+        buffer[68 + index * 10 : 68 + (index + 1) * 10] = _encode_spd_mbp_level(level)
+        level = sells[index] if index < len(sells) else SpdMbpLevel()
+        buffer[118 + index * 10 : 118 + (index + 1) * 10] = _encode_spd_mbp_level(level)
+    struct.pack_into(
+        ">dd",
+        buffer,
+        168,
+        message.total_order_volume.buy,
+        message.total_order_volume.sell,
+    )
+    struct.pack_into(
+        ">iiii",
+        buffer,
+        184,
+        message.open_price_difference,
+        message.day_high_price_difference,
+        message.day_low_price_difference,
+        message.last_traded_price_difference,
+    )
+    struct.pack_into(">i", buffer, 200, message.last_update_time)
+    return bytes(buffer)
+
+
+def decode_spread_mbp(raw: bytes, header: BCAST_HEADER) -> SpreadMbpMessage:
+    if len(raw) < 204:
+        raise ValueError(f"BCAST_SPD_MBP_DELTA too short: {len(raw)}")
+    buys = [_decode_spd_mbp_level(raw, 68 + i * 10) for i in range(5)]
+    sells = [_decode_spd_mbp_level(raw, 118 + i * 10) for i in range(5)]
+    buy, sell = struct.unpack_from(">dd", raw, 168)
+    open_diff, high_diff, low_diff, last_diff = struct.unpack_from(">iiii", raw, 184)
+    return SpreadMbpMessage(
+        header=header,
+        token1=struct.unpack_from(">i", raw, 40)[0],
+        token2=struct.unpack_from(">i", raw, 44)[0],
+        mbp_buy=struct.unpack_from(">h", raw, 48)[0],
+        mbp_sell=struct.unpack_from(">h", raw, 50)[0],
+        last_active_time=struct.unpack_from(">i", raw, 52)[0],
+        traded_volume=struct.unpack_from(">I", raw, 56)[0],
+        total_traded_value=struct.unpack_from(">d", raw, 60)[0],
+        mbp_buys=buys,
+        mbp_sells=sells,
+        total_order_volume=SpdTotalOrderVolume(buy=buy, sell=sell),
+        open_price_difference=open_diff,
+        day_high_price_difference=high_diff,
+        day_low_price_difference=low_diff,
+        last_traded_price_difference=last_diff,
+        last_update_time=struct.unpack_from(">i", raw, 200)[0],
+    )
+
+
+def encode_enhanced_spread_mbp(message: EnhancedSpreadMbpMessage) -> bytes:
+    buffer = bytearray(b"\x00" * 248)
+    buffer[:_HEADER_SIZE] = encode_bcast_header(message.build_header())
+    struct.pack_into(">ii", buffer, 40, message.token1, message.token2)
+    struct.pack_into(">hh", buffer, 48, message.mbp_buy, message.mbp_sell)
+    struct.pack_into(">i", buffer, 52, message.last_active_time)
+    struct.pack_into(">q", buffer, 56, message.traded_volume)
+    struct.pack_into(">d", buffer, 64, message.total_traded_value)
+    buys = list(message.mbp_buys)
+    sells = list(message.mbp_sells)
+    for index in range(5):
+        level = buys[index] if index < len(buys) else EnhancedSpdMbpLevel()
+        buffer[72 + index * 14 : 72 + (index + 1) * 14] = _encode_enhanced_spd_mbp_level(level)
+        level = sells[index] if index < len(sells) else EnhancedSpdMbpLevel()
+        buffer[142 + index * 14 : 142 + (index + 1) * 14] = _encode_enhanced_spd_mbp_level(level)
+    struct.pack_into(
+        ">dd",
+        buffer,
+        212,
+        message.total_order_volume.buy,
+        message.total_order_volume.sell,
+    )
+    struct.pack_into(
+        ">iiii",
+        buffer,
+        228,
+        message.open_price_difference,
+        message.day_high_price_difference,
+        message.day_low_price_difference,
+        message.last_traded_price_difference,
+    )
+    struct.pack_into(">i", buffer, 244, message.last_update_time)
+    return bytes(buffer)
+
+
+def decode_enhanced_spread_mbp(raw: bytes, header: BCAST_HEADER) -> EnhancedSpreadMbpMessage:
+    if len(raw) < 248:
+        raise ValueError(f"BCAST_ENHNCD_SPD_MBP_DELTA too short: {len(raw)}")
+    buys = [_decode_enhanced_spd_mbp_level(raw, 72 + i * 14) for i in range(5)]
+    sells = [_decode_enhanced_spd_mbp_level(raw, 142 + i * 14) for i in range(5)]
+    buy, sell = struct.unpack_from(">dd", raw, 212)
+    open_diff, high_diff, low_diff, last_diff = struct.unpack_from(">iiii", raw, 228)
+    return EnhancedSpreadMbpMessage(
+        header=header,
+        token1=struct.unpack_from(">i", raw, 40)[0],
+        token2=struct.unpack_from(">i", raw, 44)[0],
+        mbp_buy=struct.unpack_from(">h", raw, 48)[0],
+        mbp_sell=struct.unpack_from(">h", raw, 50)[0],
+        last_active_time=struct.unpack_from(">i", raw, 52)[0],
+        traded_volume=struct.unpack_from(">q", raw, 56)[0],
+        total_traded_value=struct.unpack_from(">d", raw, 64)[0],
+        mbp_buys=buys,
+        mbp_sells=sells,
+        total_order_volume=SpdTotalOrderVolume(buy=buy, sell=sell),
+        open_price_difference=open_diff,
+        day_high_price_difference=high_diff,
+        day_low_price_difference=low_diff,
+        last_traded_price_difference=last_diff,
+        last_update_time=struct.unpack_from(">i", raw, 244)[0],
+    )
+
+
+def validate_spd_mbp_layout() -> None:
+    """Assert spread MBP packet length invariants (spec Tables 94/94_A/95/96/97).
+
+    - BCAST_SPD_MBP_DELTA is 204 bytes = 40 + 28 + 2 * 5 * 10 + 16 + 20.
+    - BCAST_ENHNCD_SPD_MBP_DELTA is 248 bytes = 40 + 28 + 2 * 5 * 14 + 16 + 20.
+    - A spread MBP level is 10 bytes (enhanced 14); total order volume is 16.
+    """
+    assert SpreadMbpMessage.packet_length == 204
+    assert EnhancedSpreadMbpMessage.packet_length == 248
+    assert SpdMbpLevel.packet_length == 10
+    assert EnhancedSpdMbpLevel.packet_length == 14
+    assert SpdTotalOrderVolume.packet_length == 16
+    assert 40 + 28 + 2 * 5 * 10 + 16 + 20 == 204
+    assert 40 + 32 + 2 * 5 * 14 + 16 + 20 == 248
+
+
 def validate_master_data_layout() -> None:
     """Assert Chapter 9 master-data packet length invariants.
 
@@ -2521,6 +2873,8 @@ class NNFCodec:
     def encode(self, message: object) -> bytes:
         if isinstance(message, SignOnMessage):
             return encode_signon(message)
+        if isinstance(message, SpdOrderEntryMessage):
+            return encode_spd_order_entry(message)
         if isinstance(message, OrderEntryMessage):
             return encode_order_entry(message)
         if isinstance(message, TradeConfirmationMessage):
@@ -2563,6 +2917,10 @@ class NNFCodec:
             return encode_trader_interactive(message)
         if isinstance(message, BroadcastContMessage):
             return encode_broadcast_cont(message)
+        if isinstance(message, SpreadMbpMessage):
+            return encode_spread_mbp(message)
+        if isinstance(message, EnhancedSpreadMbpMessage):
+            return encode_enhanced_spread_mbp(message)
         if isinstance(message, GrRequestMessage):
             return encode_gr_request(message)
         if isinstance(message, GrResponseMessage):
@@ -2622,6 +2980,8 @@ class NNFCodec:
             raise ValueError(
                 f"unsupported transaction code: {header.transaction_code}"
             )
+        if model is SpdOrderEntryMessage:
+            return header, decode_spd_order_entry(raw, header)
         if issubclass(model, OrderEntryMessage):
             return header, decode_order_entry(raw, header, model)
         if issubclass(model, TradeConfirmationMessage):
@@ -2744,6 +3104,10 @@ class NNFCodec:
             return header, decode_general_message_broadcast(raw, header)
         if model is BroadcastContMessage:
             return header, decode_broadcast_cont(raw, header)
+        if model is SpreadMbpMessage:
+            return header, decode_spread_mbp(raw, header)
+        if model is EnhancedSpreadMbpMessage:
+            return header, decode_enhanced_spread_mbp(raw, header)
         raise ValueError(
             f"unsupported broadcast transaction code: {header.transaction_code}"
         )
