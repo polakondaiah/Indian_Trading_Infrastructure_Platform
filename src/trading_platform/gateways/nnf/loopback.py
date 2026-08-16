@@ -63,6 +63,8 @@ from trading_platform.gateways.nnf.protocol.messages import (
     BoxSignOffMessage,
     BoxSignOnRequestMessage,
     BoxSignOnResponseMessage,
+    BroadcastContMessage,
+    BroadcastVctMessage,
     DownloadDataMessage,
     DownloadHeaderMessage,
     DownloadTrailerMessage,
@@ -83,7 +85,9 @@ from trading_platform.gateways.nnf.protocol.messages import (
     OrderModificationConfirmationMessage,
     OrderModificationRejectMessage,
     PortfolioData,
+    SecInfo,
     SecureBoxRegistrationResponseMessage,
+    SecurityMasterUpdateMessage,
     SignOffOutMessage,
     SignOnMessage,
     SystemInfoDataMessage,
@@ -1065,6 +1069,8 @@ class BroadcastInstrumentConfig:
     """Deterministic simulated market data for one broadcast token."""
 
     token: int
+    #: Symbol broadcast in master-data packets (defaults to token).
+    symbol: str = ""
     #: Reference last price in paise (100 paise = 1 INR).
     reference_price: int = 12000
     tick_size_paise: int = 5
@@ -1093,6 +1099,7 @@ class FakeBroadcastServer:
     interval_seconds: float = 0.05
     seed: int = 42
     net_id: str = "2"
+    master_data_interval_ticks: int = 10
     _server: asyncio.Server | None = field(default=None, repr=False)
     _writers: list[asyncio.StreamWriter] = field(default_factory=list, repr=False)
     _prices: dict[int, int] = field(default_factory=dict, repr=False)
@@ -1168,6 +1175,10 @@ class FakeBroadcastServer:
                 for envelope in self._next_envelopes():
                     for writer in list(self._writers):
                         writer.write(envelope)
+                if self._tick % self.master_data_interval_ticks == 0:
+                    for envelope in self._next_master_data_envelopes():
+                        for writer in list(self._writers):
+                            writer.write(envelope)
                 for writer in list(self._writers):
                     await writer.drain()
                 await asyncio.sleep(self.interval_seconds)
@@ -1197,6 +1208,82 @@ class FakeBroadcastServer:
                         [codec.encode(trade)], net_id=self.net_id
                     )
                 )
+        return envelopes
+
+    def _next_master_data_envelopes(self) -> list[bytes]:
+        """Return Chapter 9 master-data envelopes for the current tick.
+
+        Emitted on every :attr:`master_data_interval_ticks`-th tick: a change
+        in security master (7305) for the first configured instrument, a
+        market status broadcast (6511) per instrument and a continuity
+        message (5294).
+        """
+        envelopes: list[bytes] = []
+        for config in self.instruments[:1]:
+            envelopes.append(
+                pack_broadcast_envelope(
+                    [
+                        codec.encode(
+                            SecurityMasterUpdateMessage(
+                                header=BCAST_HEADER(
+                                    transaction_code=7305,
+                                    message_length=298,
+                                    bc_seq_no=self._tick,
+                                ),
+                                token=config.token,
+                                sec_info=SecInfo(
+                                    instrument_name="OPTIDX",
+                                    symbol=config.symbol,
+                                    series="FX",
+                                ),
+                                tick_size=config.tick_size_paise,
+                                board_lot_quantity=config.lot_size,
+                                base_price=config.reference_price,
+                            )
+                        )
+                    ],
+                    net_id=self.net_id,
+                )
+            )
+        for config in self.instruments:
+            envelopes.append(
+                pack_broadcast_envelope(
+                    [
+                        codec.encode(
+                            BroadcastVctMessage(
+                                header=BCAST_HEADER(
+                                    transaction_code=6511,
+                                    message_length=320,
+                                    bc_seq_no=self._tick,
+                                ),
+                                token=config.token,
+                                market_type=1,
+                                broadcast_message_length=4,
+                                broadcast_message="OPEN",
+                            )
+                        )
+                    ],
+                    net_id=self.net_id,
+                )
+            )
+        envelopes.append(
+            pack_broadcast_envelope(
+                [
+                    codec.encode(
+                        BroadcastContMessage(
+                            header=BCAST_HEADER(
+                                transaction_code=5294,
+                                message_length=244,
+                                bc_seq_no=self._tick,
+                            ),
+                            stream_number=1,
+                            status=1,
+                        )
+                    )
+                ],
+                net_id=self.net_id,
+            )
+        )
         return envelopes
 
     def _walk(self, config: BroadcastInstrumentConfig) -> None:

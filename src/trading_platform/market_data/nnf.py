@@ -43,9 +43,18 @@ from trading_platform.gateways.nnf.protocol.messages import (
     BcastMboMbpMessage,
     BcastOnlyMbpMessage,
     BcastTickerMessage,
+    BroadcastContMessage,
+    BroadcastTurnoverExceededMessage,
+    BroadcastVctMessage,
+    GeneralMessageBroadcastMessage,
+    InstrumentMasterUpdateMessage,
     MbpInfo,
     MbpInformation,
     OnlyMbpData,
+    ParticipantMasterUpdateMessage,
+    SecurityMasterUpdateMessage,
+    SecurityStatusUpdateMessage,
+    TraderInteractiveMessage,
 )
 from trading_platform.market_data import MarketDataProvider
 
@@ -72,6 +81,16 @@ class NNFBroadcastMarketDataProvider(MarketDataProvider):
         self._books: dict[str, OrderBook] = {}
         self._last_price: dict[str, Decimal] = {}
         self._volume: dict[str, int] = {}
+        #: Master-data caches fed by Chapter 9 broadcast packets.
+        self._securities: dict[int, SecurityMasterUpdateMessage] = {}
+        self._instrument_master: dict[int, InstrumentMasterUpdateMessage] = {}
+        self._participants: dict[str, ParticipantMasterUpdateMessage] = {}
+        self._market_statuses: dict[int, BroadcastVctMessage] = {}
+        self._security_status: dict[int, list[int]] = {}
+        self._broker_alerts: list[BroadcastTurnoverExceededMessage] = []
+        self._general_messages: list[GeneralMessageBroadcastMessage] = []
+        self._trader_messages: list[TraderInteractiveMessage] = []
+        self._continuity: BroadcastContMessage | None = None
         #: All events published since construction (test observability).
         self.events: list[DomainEvent] = []
 
@@ -92,6 +111,34 @@ class NNFBroadcastMarketDataProvider(MarketDataProvider):
             return self._ingest_only_mbp(message)
         if isinstance(message, BcastTickerMessage):
             return self._ingest_ticker(message)
+        if isinstance(message, SecurityMasterUpdateMessage):
+            self._securities[message.token] = message
+            return []
+        if isinstance(message, InstrumentMasterUpdateMessage):
+            self._instrument_master[message.instrument_id] = message
+            return []
+        if isinstance(message, ParticipantMasterUpdateMessage):
+            self._participants[message.participant_id] = message
+            return []
+        if isinstance(message, BroadcastVctMessage):
+            self._market_statuses[message.token] = message
+            return []
+        if isinstance(message, SecurityStatusUpdateMessage):
+            for record in message.records:
+                self._security_status[record.token] = list(record.statuses)
+            return []
+        if isinstance(message, BroadcastTurnoverExceededMessage):
+            self._broker_alerts.append(message)
+            return []
+        if isinstance(message, GeneralMessageBroadcastMessage):
+            self._general_messages.append(message)
+            return []
+        if isinstance(message, TraderInteractiveMessage):
+            self._trader_messages.append(message)
+            return []
+        if isinstance(message, BroadcastContMessage):
+            self._continuity = message
+            return []
         raise ValueError(f"unsupported broadcast message: {type(message).__name__}")
 
     def _ingest_mbo_mbp(self, message: BcastMboMbpMessage) -> list[DomainEvent]:
@@ -349,6 +396,39 @@ class NNFBroadcastMarketDataProvider(MarketDataProvider):
                 book = self._books.get(instrument.instrument_id)
                 return _book_updated(book) if book is not None else None
         return None
+
+    # ---------------------------------------------------- master-data API
+
+    def get_security(self, token: int) -> SecurityMasterUpdateMessage | None:
+        return self._securities.get(token)
+
+    def get_instrument_master(
+        self, instrument_id: int
+    ) -> InstrumentMasterUpdateMessage | None:
+        return self._instrument_master.get(instrument_id)
+
+    def get_participant(
+        self, participant_id: str
+    ) -> ParticipantMasterUpdateMessage | None:
+        return self._participants.get(participant_id)
+
+    def get_market_status(self, token: int) -> BroadcastVctMessage | None:
+        return self._market_statuses.get(token)
+
+    def get_security_status(self, token: int) -> list[int] | None:
+        return self._security_status.get(token)
+
+    def get_broker_alerts(self) -> list[BroadcastTurnoverExceededMessage]:
+        return list(self._broker_alerts)
+
+    def get_general_messages(self) -> list[GeneralMessageBroadcastMessage]:
+        return list(self._general_messages)
+
+    def get_trader_messages(self) -> list[TraderInteractiveMessage]:
+        return list(self._trader_messages)
+
+    def get_continuity(self) -> BroadcastContMessage | None:
+        return self._continuity
 
     async def subscribe(
         self, consumer: Callable[[DomainEvent], Awaitable[None]]

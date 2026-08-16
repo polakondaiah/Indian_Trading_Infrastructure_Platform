@@ -29,15 +29,20 @@ from trading_platform.gateways.nnf.protocol.messages import (
     BoxSignOffMessage,
     BoxSignOnRequestMessage,
     BoxSignOnResponseMessage,
+    BroadcastContMessage,
+    BroadcastTurnoverExceededMessage,
+    BroadcastVctMessage,
     DownloadDataMessage,
     DownloadHeaderMessage,
     DownloadTrailerMessage,
     ErrorResponseMessage,
     ExchangePortfolioRequestMessage,
     ExchangePortfolioResponseMessage,
+    GeneralMessageBroadcastMessage,
     GrRequestMessage,
     GrResponseMessage,
     HeartbeatMessage,
+    InstrumentMasterUpdateMessage,
     InvalidMessageLengthResponseMessage,
     MarketStatus,
     MboInfo,
@@ -47,18 +52,24 @@ from trading_platform.gateways.nnf.protocol.messages import (
     MessagePacket,
     OnlyMbpData,
     OrderEntryMessage,
+    ParticipantMasterUpdateMessage,
     PortfolioData,
     PriceModificationMessage,
+    SecInfo,
     SecureBoxRegistrationRequestMessage,
     SecureBoxRegistrationResponseMessage,
+    SecurityMasterUpdateMessage,
+    SecurityStatusUpdateMessage,
     SignOffMessage,
     SignOffOutMessage,
     SignOnMessage,
     SystemInfoDataMessage,
     SystemInfoRequestMessage,
     TickerIndexInfo,
+    TokenAndEligibility,
     TradeConfirmationMessage,
     TradeInquiryMessage,
+    TraderInteractiveMessage,
     TrimmedMessage,
     TrimmedModCxlMessage,
     TrimmedOrderEntryMessage,
@@ -1370,6 +1381,353 @@ def decode_bcast_only_mbp(raw: bytes, header: BCAST_HEADER) -> BcastOnlyMbpMessa
     )
 
 
+# ---------------------------------------------------------------------------
+# Chapter 9 broadcast master data / status messages
+# ---------------------------------------------------------------------------
+
+
+def _encode_sec_info(info: SecInfo) -> bytes:
+    buffer = bytearray(b"\x00" * 30)
+    buffer[0:6] = _pad_ascii(info.instrument_name, 6)
+    buffer[6:16] = _pad_ascii(info.symbol, 10)
+    buffer[16:18] = _pad_ascii(info.series, 2)
+    struct.pack_into(">i", buffer, 18, info.expiry_date)
+    struct.pack_into(">i", buffer, 22, info.strike_price)
+    buffer[26:28] = _pad_ascii(info.option_type, 2)
+    struct.pack_into(">h", buffer, 28, info.ca_level)
+    return bytes(buffer)
+
+
+def _decode_sec_info(raw: bytes, offset: int) -> SecInfo:
+    return SecInfo(
+        instrument_name=_unpad_ascii(raw[offset : offset + 6]),
+        symbol=_unpad_ascii(raw[offset + 6 : offset + 16]),
+        series=_unpad_ascii(raw[offset + 16 : offset + 18]),
+        expiry_date=struct.unpack_from(">i", raw, offset + 18)[0],
+        strike_price=struct.unpack_from(">i", raw, offset + 22)[0],
+        option_type=_unpad_ascii(raw[offset + 26 : offset + 28]),
+        ca_level=struct.unpack_from(">h", raw, offset + 28)[0],
+    )
+
+
+def encode_security_master_update(message: SecurityMasterUpdateMessage) -> bytes:
+    buffer = bytearray(b"\x00" * 298)
+    buffer[:_HEADER_SIZE] = encode_bcast_header(message.build_header())
+    struct.pack_into(">i", buffer, 40, message.token)
+    buffer[44:74] = _encode_sec_info(message.sec_info)
+    struct.pack_into(">h", buffer, 74, message.permitted_to_trade)
+    struct.pack_into(">d", buffer, 76, message.issued_capital)
+    struct.pack_into(">i", buffer, 84, message.warning_quantity)
+    struct.pack_into(">i", buffer, 88, message.freeze_quantity)
+    buffer[92:104] = _pad_ascii(message.credit_rating, 12)
+    struct.pack_into(">h", buffer, 120, message.issue_rate)
+    struct.pack_into(">i", buffer, 122, message.issue_start_date)
+    struct.pack_into(">i", buffer, 126, message.interest_payment_date)
+    struct.pack_into(">i", buffer, 130, message.issue_maturity_date)
+    struct.pack_into(">i", buffer, 134, message.margin_percentage)
+    struct.pack_into(">i", buffer, 138, message.minimum_lot_quantity)
+    struct.pack_into(">i", buffer, 142, message.board_lot_quantity)
+    struct.pack_into(">i", buffer, 146, message.tick_size)
+    buffer[150:175] = _pad_ascii(message.name, 25)
+    struct.pack_into(">i", buffer, 176, message.listing_date)
+    struct.pack_into(">i", buffer, 200, message.expiry_date)
+    struct.pack_into(">i", buffer, 192, message.low_price_range)
+    struct.pack_into(">i", buffer, 196, message.high_price_range)
+    struct.pack_into(">i", buffer, 264, message.local_update_date_time)
+    buffer[268:269] = _pad_ascii(message.delete_flag, 1)
+    struct.pack_into(">i", buffer, 294, message.base_price)
+    return bytes(buffer)
+
+
+def decode_security_master_update(
+    raw: bytes, header: BCAST_HEADER
+) -> SecurityMasterUpdateMessage:
+    if len(raw) < 298:
+        raise ValueError(f"BCAST_SECURITY_MSTR_CHG too short: {len(raw)}")
+    return SecurityMasterUpdateMessage(
+        header=header,
+        token=struct.unpack_from(">i", raw, 40)[0],
+        sec_info=_decode_sec_info(raw, 44),
+        permitted_to_trade=struct.unpack_from(">h", raw, 74)[0],
+        issued_capital=struct.unpack_from(">d", raw, 76)[0],
+        warning_quantity=struct.unpack_from(">i", raw, 84)[0],
+        freeze_quantity=struct.unpack_from(">i", raw, 88)[0],
+        credit_rating=_unpad_ascii(raw[92:104]),
+        issue_rate=struct.unpack_from(">h", raw, 120)[0],
+        issue_start_date=struct.unpack_from(">i", raw, 122)[0],
+        interest_payment_date=struct.unpack_from(">i", raw, 126)[0],
+        issue_maturity_date=struct.unpack_from(">i", raw, 130)[0],
+        margin_percentage=struct.unpack_from(">i", raw, 134)[0],
+        minimum_lot_quantity=struct.unpack_from(">i", raw, 138)[0],
+        board_lot_quantity=struct.unpack_from(">i", raw, 142)[0],
+        tick_size=struct.unpack_from(">i", raw, 146)[0],
+        name=_unpad_ascii(raw[150:175]),
+        listing_date=struct.unpack_from(">i", raw, 176)[0],
+        expiry_date=struct.unpack_from(">i", raw, 200)[0],
+        low_price_range=struct.unpack_from(">i", raw, 192)[0],
+        high_price_range=struct.unpack_from(">i", raw, 196)[0],
+        local_update_date_time=struct.unpack_from(">i", raw, 264)[0],
+        delete_flag=_unpad_ascii(raw[268:269]),
+        base_price=struct.unpack_from(">i", raw, 294)[0],
+    )
+
+
+def encode_instrument_master_update(message: InstrumentMasterUpdateMessage) -> bytes:
+    buffer = bytearray(b"\x00" * 80)
+    buffer[:_HEADER_SIZE] = encode_bcast_header(message.build_header())
+    struct.pack_into(">h", buffer, 40, message.instrument_id)
+    buffer[42:48] = _pad_ascii(message.instrument_name, 6)
+    buffer[48:73] = _pad_ascii(message.instrument_description, 25)
+    struct.pack_into(">i", buffer, 73, message.instrument_update_time)
+    buffer[77:78] = _pad_ascii(message.delete_flag, 1)
+    return bytes(buffer)
+
+
+def decode_instrument_master_update(
+    raw: bytes, header: BCAST_HEADER
+) -> InstrumentMasterUpdateMessage:
+    if len(raw) < 80:
+        raise ValueError(f"BCAST_INST_MSTR_CHG too short: {len(raw)}")
+    return InstrumentMasterUpdateMessage(
+        header=header,
+        instrument_id=struct.unpack_from(">h", raw, 40)[0],
+        instrument_name=_unpad_ascii(raw[42:48]),
+        instrument_description=_unpad_ascii(raw[48:73]),
+        instrument_update_time=struct.unpack_from(">i", raw, 73)[0],
+        delete_flag=_unpad_ascii(raw[77:78]),
+    )
+
+
+def encode_participant_master_update(message: ParticipantMasterUpdateMessage) -> bytes:
+    buffer = bytearray(b"\x00" * 84)
+    buffer[:_HEADER_SIZE] = encode_bcast_header(message.build_header())
+    buffer[40:52] = _pad_ascii(message.participant_id, 12)
+    buffer[52:77] = _pad_ascii(message.participant_name, 25)
+    buffer[77:78] = _pad_ascii(message.participant_status, 1)
+    struct.pack_into(">i", buffer, 78, message.participant_update_date_time)
+    buffer[82:83] = _pad_ascii(message.delete_flag, 1)
+    return bytes(buffer)
+
+
+def decode_participant_master_update(
+    raw: bytes, header: BCAST_HEADER
+) -> ParticipantMasterUpdateMessage:
+    if len(raw) < 84:
+        raise ValueError(f"BCAST_PART_MSTR_CHG too short: {len(raw)}")
+    return ParticipantMasterUpdateMessage(
+        header=header,
+        participant_id=_unpad_ascii(raw[40:52]),
+        participant_name=_unpad_ascii(raw[52:77]),
+        participant_status=_unpad_ascii(raw[77:78]),
+        participant_update_date_time=struct.unpack_from(">i", raw, 78)[0],
+        delete_flag=_unpad_ascii(raw[82:83]),
+    )
+
+
+def _encode_token_and_eligibility(record: TokenAndEligibility) -> bytes:
+    buffer = bytearray(b"\x00" * 12)
+    struct.pack_into(">i", buffer, 0, record.token)
+    for index, status in enumerate(record.statuses[:4]):
+        struct.pack_into(">h", buffer, 4 + index * 2, status)
+    return bytes(buffer)
+
+
+def _decode_token_and_eligibility(raw: bytes, offset: int) -> TokenAndEligibility:
+    statuses = list(struct.unpack_from(">hhhh", raw, offset + 4))
+    return TokenAndEligibility(
+        token=struct.unpack_from(">i", raw, offset)[0],
+        statuses=statuses,
+    )
+
+
+def encode_security_status_update(message: SecurityStatusUpdateMessage) -> bytes:
+    buffer = bytearray(b"\x00" * 462)
+    buffer[:_HEADER_SIZE] = encode_bcast_header(message.build_header())
+    struct.pack_into(">h", buffer, 40, message.number_of_records)
+    for index, record in enumerate(message.records[:35]):
+        buffer[42 + index * 12 : 42 + (index + 1) * 12] = _encode_token_and_eligibility(
+            record
+        )
+    return bytes(buffer)
+
+
+def decode_security_status_update(
+    raw: bytes, header: BCAST_HEADER
+) -> SecurityStatusUpdateMessage:
+    if len(raw) < 462:
+        raise ValueError(f"BCAST_STOCK_STATUS_CHG too short: {len(raw)}")
+    number_of_records = struct.unpack_from(">h", raw, 40)[0]
+    records = [
+        _decode_token_and_eligibility(raw, 42 + index * 12)
+        for index in range(min(number_of_records, 35))
+    ]
+    return SecurityStatusUpdateMessage(
+        header=header,
+        number_of_records=number_of_records,
+        records=records,
+    )
+
+
+def encode_turnover_exceeded(message: BroadcastTurnoverExceededMessage) -> bytes:
+    buffer = bytearray(b"\x00" * 98)
+    buffer[:_HEADER_SIZE] = encode_bcast_header(message.build_header())
+    buffer[40:45] = _pad_ascii(message.broker_code, 5)
+    buffer[45:50] = _pad_ascii(message.counter_broker_code, 5)
+    struct.pack_into(">h", buffer, 50, message.warning_type)
+    struct.pack_into(">i", buffer, 52, message.token)
+    buffer[56:62] = _pad_ascii(message.instrument_name, 6)
+    buffer[62:72] = _pad_ascii(message.symbol, 10)
+    struct.pack_into(">i", buffer, 72, message.expiry_date)
+    struct.pack_into(">i", buffer, 76, message.strike_price)
+    buffer[80:82] = _pad_ascii(message.option_type, 2)
+    struct.pack_into(">h", buffer, 82, message.ca_level)
+    struct.pack_into(">i", buffer, 84, message.trade_number)
+    struct.pack_into(">i", buffer, 88, message.trade_price)
+    struct.pack_into(">i", buffer, 92, message.trade_volume)
+    buffer[96:97] = _pad_ascii(message.final, 1)
+    buffer[97:98] = _pad_ascii(message.filler, 1)
+    return bytes(buffer)
+
+
+def decode_turnover_exceeded(
+    raw: bytes, header: BCAST_HEADER
+) -> BroadcastTurnoverExceededMessage:
+    if len(raw) < 98:
+        raise ValueError(f"BCAST_TURNOVER_EXCEEDED too short: {len(raw)}")
+    return BroadcastTurnoverExceededMessage(
+        header=header,
+        broker_code=_unpad_ascii(raw[40:45]),
+        counter_broker_code=_unpad_ascii(raw[45:50]),
+        warning_type=struct.unpack_from(">h", raw, 50)[0],
+        token=struct.unpack_from(">i", raw, 52)[0],
+        instrument_name=_unpad_ascii(raw[56:62]),
+        symbol=_unpad_ascii(raw[62:72]),
+        expiry_date=struct.unpack_from(">i", raw, 72)[0],
+        strike_price=struct.unpack_from(">i", raw, 76)[0],
+        option_type=_unpad_ascii(raw[80:82]),
+        ca_level=struct.unpack_from(">h", raw, 82)[0],
+        trade_number=struct.unpack_from(">i", raw, 84)[0],
+        trade_price=struct.unpack_from(">i", raw, 88)[0],
+        trade_volume=struct.unpack_from(">i", raw, 92)[0],
+        final=_unpad_ascii(raw[96:97]),
+        filler=_unpad_ascii(raw[97:98]),
+    )
+
+
+def encode_broadcast_vct(message: BroadcastVctMessage) -> bytes:
+    buffer = bytearray(b"\x00" * 320)
+    buffer[:_HEADER_SIZE] = encode_bcast_header(message.build_header())
+    struct.pack_into(">i", buffer, 40, message.token)
+    buffer[44:74] = _encode_sec_info(message.sec_info)
+    struct.pack_into(">h", buffer, 74, message.market_type)
+    struct.pack_into(">h", buffer, 78, message.broadcast_message_length)
+    buffer[80:319] = _pad_ascii(message.broadcast_message, 239)
+    return bytes(buffer)
+
+
+def decode_broadcast_vct(raw: bytes, header: BCAST_HEADER) -> BroadcastVctMessage:
+    if len(raw) < 320:
+        raise ValueError(f"BCAST_VCT_MSGS too short: {len(raw)}")
+    return BroadcastVctMessage(
+        header=header,
+        token=struct.unpack_from(">i", raw, 40)[0],
+        sec_info=_decode_sec_info(raw, 44),
+        market_type=struct.unpack_from(">h", raw, 74)[0],
+        broadcast_message_length=struct.unpack_from(">h", raw, 78)[0],
+        broadcast_message=_unpad_ascii(raw[80:319]),
+    )
+
+
+def encode_general_message_broadcast(message: GeneralMessageBroadcastMessage) -> bytes:
+    buffer = bytearray(b"\x00" * 320)
+    buffer[:_HEADER_SIZE] = encode_bcast_header(message.build_header())
+    struct.pack_into(">h", buffer, 40, message.branch_number)
+    buffer[42:47] = _pad_ascii(message.broker_number, 5)
+    buffer[47:50] = _pad_ascii(message.action_code, 3)
+    struct.pack_into(">h", buffer, 78, message.broadcast_message_length)
+    buffer[80:319] = _pad_ascii(message.broadcast_message, 239)
+    return bytes(buffer)
+
+
+def decode_general_message_broadcast(
+    raw: bytes, header: BCAST_HEADER
+) -> GeneralMessageBroadcastMessage:
+    if len(raw) < 320:
+        raise ValueError(f"BCAST_JRNL_VCT_MSG too short: {len(raw)}")
+    return GeneralMessageBroadcastMessage(
+        header=header,
+        branch_number=struct.unpack_from(">h", raw, 40)[0],
+        broker_number=_unpad_ascii(raw[42:47]),
+        action_code=_unpad_ascii(raw[47:50]),
+        broadcast_message_length=struct.unpack_from(">h", raw, 78)[0],
+        broadcast_message=_unpad_ascii(raw[80:319]),
+    )
+
+
+def encode_trader_interactive(message: TraderInteractiveMessage) -> bytes:
+    buffer = bytearray(b"\x00" * 290)
+    buffer[:_HEADER_SIZE] = encode_header(message.build_header())
+    struct.pack_into(">i", buffer, 40, message.trader_id)
+    struct.pack_into(">h", buffer, 48, message.broadcast_message_length)
+    buffer[50:289] = _pad_ascii(message.broadcast_message, 239)
+    return bytes(buffer)
+
+
+def decode_trader_interactive(
+    raw: bytes, header: MESSAGE_HEADER
+) -> TraderInteractiveMessage:
+    if len(raw) < 290:
+        raise ValueError(f"CTRL_MSG_TO_TRADER too short: {len(raw)}")
+    return TraderInteractiveMessage(
+        header=header,
+        trader_id=struct.unpack_from(">i", raw, 40)[0],
+        broadcast_message_length=struct.unpack_from(">h", raw, 48)[0],
+        broadcast_message=_unpad_ascii(raw[50:289]),
+    )
+
+
+def encode_broadcast_cont(message: BroadcastContMessage) -> bytes:
+    buffer = bytearray(b"\x00" * 244)
+    buffer[:_HEADER_SIZE] = encode_bcast_header(message.build_header())
+    struct.pack_into(">h", buffer, 40, message.stream_number)
+    struct.pack_into(">h", buffer, 42, message.status)
+    return bytes(buffer)
+
+
+def decode_broadcast_cont(raw: bytes, header: BCAST_HEADER) -> BroadcastContMessage:
+    if len(raw) < 244:
+        raise ValueError(f"BCAST_CONT_MSG too short: {len(raw)}")
+    return BroadcastContMessage(
+        header=header,
+        stream_number=struct.unpack_from(">h", raw, 40)[0],
+        status=struct.unpack_from(">h", raw, 42)[0],
+    )
+
+
+def validate_master_data_layout() -> None:
+    """Assert Chapter 9 master-data packet length invariants.
+
+    - Security master 7305 is exactly 298 bytes (40 + 4 + 30 + ...).
+    - Instrument master 7324 is 80 bytes.
+    - Participant master 7306 is 84 bytes.
+    - Security status 7320/7210 is 462 bytes (40 + 2 + 35 * 12).
+    - Turnover 9010/9011 is 98 bytes.
+    - VCT market status 6511/6521/6531/6571 is 320 bytes.
+    - General message 6501 is 320 bytes; interactive 5295 is 290 bytes.
+    - Continuity message 5294 is 244 bytes.
+    """
+    assert SecurityMasterUpdateMessage.packet_length == 298
+    assert InstrumentMasterUpdateMessage.packet_length == 80
+    assert ParticipantMasterUpdateMessage.packet_length == 84
+    assert SecurityStatusUpdateMessage.packet_length == 462
+    assert 40 + 2 + 35 * 12 == 462
+    assert BroadcastTurnoverExceededMessage.packet_length == 98
+    assert BroadcastVctMessage.packet_length == 320
+    assert GeneralMessageBroadcastMessage.packet_length == 320
+    assert TraderInteractiveMessage.packet_length == 290
+    assert BroadcastContMessage.packet_length == 244
+
+
 def validate_bcast_layout() -> None:
     """Assert broadcast packet invariants (spec Tables 71/73/79).
 
@@ -1883,6 +2241,24 @@ class NNFCodec:
             return encode_bcast_ticker(message)
         if isinstance(message, BcastOnlyMbpMessage):
             return encode_bcast_only_mbp(message)
+        if isinstance(message, SecurityMasterUpdateMessage):
+            return encode_security_master_update(message)
+        if isinstance(message, InstrumentMasterUpdateMessage):
+            return encode_instrument_master_update(message)
+        if isinstance(message, ParticipantMasterUpdateMessage):
+            return encode_participant_master_update(message)
+        if isinstance(message, SecurityStatusUpdateMessage):
+            return encode_security_status_update(message)
+        if isinstance(message, BroadcastTurnoverExceededMessage):
+            return encode_turnover_exceeded(message)
+        if isinstance(message, BroadcastVctMessage):
+            return encode_broadcast_vct(message)
+        if isinstance(message, GeneralMessageBroadcastMessage):
+            return encode_general_message_broadcast(message)
+        if isinstance(message, TraderInteractiveMessage):
+            return encode_trader_interactive(message)
+        if isinstance(message, BroadcastContMessage):
+            return encode_broadcast_cont(message)
         if isinstance(message, GrRequestMessage):
             return encode_gr_request(message)
         if isinstance(message, GrResponseMessage):
@@ -1968,6 +2344,8 @@ class NNFCodec:
             return header, decode_update_ldb_trailer(raw, header)
         if model is UpdateLdbDataMessage:
             return header, _decode_update_ldb_record(raw, header)
+        if model is TraderInteractiveMessage:
+            return header, decode_trader_interactive(raw, header)
         if issubclass(model, _HEADER_ONLY_MODELS):
             return header, _decode_header_only(raw, header, model)
         raise ValueError(
@@ -2006,6 +2384,22 @@ class NNFCodec:
             return header, decode_bcast_ticker(raw, header)
         if model is BcastOnlyMbpMessage:
             return header, decode_bcast_only_mbp(raw, header)
+        if model is SecurityMasterUpdateMessage:
+            return header, decode_security_master_update(raw, header)
+        if model is InstrumentMasterUpdateMessage:
+            return header, decode_instrument_master_update(raw, header)
+        if model is ParticipantMasterUpdateMessage:
+            return header, decode_participant_master_update(raw, header)
+        if model is SecurityStatusUpdateMessage:
+            return header, decode_security_status_update(raw, header)
+        if model is BroadcastTurnoverExceededMessage:
+            return header, decode_turnover_exceeded(raw, header)
+        if model is BroadcastVctMessage:
+            return header, decode_broadcast_vct(raw, header)
+        if model is GeneralMessageBroadcastMessage:
+            return header, decode_general_message_broadcast(raw, header)
+        if model is BroadcastContMessage:
+            return header, decode_broadcast_cont(raw, header)
         raise ValueError(
             f"unsupported broadcast transaction code: {header.transaction_code}"
         )

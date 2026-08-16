@@ -1004,10 +1004,209 @@ class BcastTickerMessage(BroadcastPacket):
 
 
 # ---------------------------------------------------------------------------
-# Chapter 3 logon/download: system information (1600/1601)
+# Chapter 9 broadcast master data and status messages
 # ---------------------------------------------------------------------------
 
 
+class SecInfo(BaseModel):
+    """SEC_INFO contract descriptor (spec Table 35, 30 bytes)."""
+
+    model_config = ConfigDict(validate_assignment=True)
+
+    instrument_name: str = ""
+    symbol: str = ""
+    series: str = ""
+    expiry_date: int = 0
+    strike_price: int = 0
+    option_type: str = ""
+    ca_level: int = 0
+
+
+class SecurityMasterUpdateMessage(BroadcastPacket):
+    """Change in security master (BCAST_SECURITY_MSTR_CHG 7305, 298 bytes).
+
+    Spec Table 60: token plus the SEC_INFO descriptor, eligibility and
+    trading parameters (freeze quantity, credit rating, board lot, tick size)
+    and the reference price for the security.
+    """
+
+    token: int = 0
+    sec_info: SecInfo = SecInfo()
+    permitted_to_trade: int = 0
+    issued_capital: int = 0
+    warning_quantity: int = 0
+    freeze_quantity: int = 0
+    credit_rating: str = ""
+    issue_rate: int = 0
+    issue_start_date: int = 0
+    interest_payment_date: int = 0
+    issue_maturity_date: int = 0
+    margin_percentage: int = 0
+    minimum_lot_quantity: int = 0
+    board_lot_quantity: int = 0
+    tick_size: int = 0
+    name: str = ""
+    listing_date: int = 0
+    expiry_date: int = 0
+    low_price_range: int = 0
+    high_price_range: int = 0
+    local_update_date_time: int = 0
+    delete_flag: str = ""
+    base_price: int = 0
+
+    packet_length: ClassVar[int] = 298
+    transaction_code: ClassVar[int] = 7305
+
+
+class InstrumentMasterUpdateMessage(BroadcastPacket):
+    """Change in instrument master (BCAST_INST_MSTR_CHG 7324, 80 bytes).
+
+    Spec Table 64.
+    """
+
+    instrument_id: int = 0
+    instrument_name: str = ""
+    instrument_description: str = ""
+    instrument_update_time: int = 0
+    delete_flag: str = ""
+
+    packet_length: ClassVar[int] = 80
+    transaction_code: ClassVar[int] = 7324
+
+
+class ParticipantMasterUpdateMessage(BroadcastPacket):
+    """Change in participant status (BCAST_PART_MSTR_CHG 7306, 84 bytes).
+
+    Spec Table 65.
+    """
+
+    participant_id: str = ""
+    participant_name: str = ""
+    participant_status: str = ""
+    participant_update_date_time: int = 0
+    delete_flag: str = ""
+
+    packet_length: ClassVar[int] = 84
+    transaction_code: ClassVar[int] = 7306
+
+
+class TokenAndEligibility(BaseModel):
+    """TOKEN_AND_ELIGIBILITY record (spec Table 67, 12 bytes)."""
+
+    model_config = ConfigDict(validate_assignment=True)
+
+    token: int = 0
+    #: Security status per market (ST_SEC_STATUS_PER_MARKET, 4 x 2 bytes).
+    statuses: list[int] = Field(default_factory=list)
+
+
+class SecurityStatusUpdateMessage(BroadcastPacket):
+    """Change of security status (BCAST_STOCK_STATUS_CHG 7320, 462 bytes).
+
+    Spec Table 66. The same structure carries BCAST_STOCK_STATUS_CHG_PREOPEN
+    (7210).
+    """
+
+    number_of_records: int = 0
+    records: list[TokenAndEligibility] = Field(default_factory=list)
+
+    packet_length: ClassVar[int] = 462
+    transaction_code: ClassVar[int] = 7320
+
+
+class BroadcastTurnoverExceededMessage(BroadcastPacket):
+    """Turnover limit exceeded / broker reactivated (9010/9011, 98 bytes).
+
+    Spec Table 69.
+    """
+
+    broker_code: str = ""
+    counter_broker_code: str = ""
+    warning_type: int = 0
+    token: int = 0
+    instrument_name: str = ""
+    symbol: str = ""
+    expiry_date: int = 0
+    strike_price: int = 0
+    option_type: str = ""
+    ca_level: int = 0
+    trade_number: int = 0
+    trade_price: int = 0
+    trade_volume: int = 0
+    final: str = ""
+    filler: str = ""
+
+    packet_length: ClassVar[int] = 98
+    transaction_code: ClassVar[int] = 9010
+
+
+class BroadcastVctMessage(BroadcastPacket):
+    """Market status broadcast (BCAST_VCT_MSGS 6511/6521/6531/6571, 320 bytes).
+
+    Spec Table 70: a free-form broadcast message plus the security context
+    (token, SEC_INFO, market type) and destination.
+    """
+
+    token: int = 0
+    sec_info: SecInfo = SecInfo()
+    market_type: int = 0
+    broadcast_message_length: int = 0
+    broadcast_message: str = ""
+
+    packet_length: ClassVar[int] = 320
+    transaction_code: ClassVar[int] = 6511
+
+
+class GeneralMessageBroadcastMessage(BroadcastPacket):
+    """General message broadcast (BCAST_JRNL_VCT_MSG 6501, 320 bytes).
+
+    Spec Table 43: branch/broker addressed control message with action code
+    and free-form broadcast text. Also used for market-wide OI limit (action
+    code 'MWL') messages.
+    """
+
+    branch_number: int = 0
+    broker_number: str = ""
+    action_code: str = ""
+    broadcast_message_length: int = 0
+    broadcast_message: str = ""
+
+    packet_length: ClassVar[int] = 320
+    transaction_code: ClassVar[int] = 6501
+
+
+class TraderInteractiveMessage(MessagePacket):
+    """Control message to trader (CTRL_MSG_TO_TRADER 5295, 290 bytes).
+
+    Spec Table 42 interactive variant: uses a MESSAGE_HEADER (not a
+    BCAST_HEADER) followed by trader id and a free-form broadcast message.
+    """
+
+    trader_id: int = 0
+    broadcast_message_length: int = 0
+    broadcast_message: str = ""
+
+    packet_length: ClassVar[int] = 290
+    transaction_code: ClassVar[int] = 5295
+
+
+class BroadcastContMessage(BroadcastPacket):
+    """Exception/outage message (BCAST_CONT_MSG 5294, 244 bytes).
+
+    Spec Chapter 12: StreamNumber and Status (1 = start of outage, 0 = end of
+    outage), used for DR-45 continuity and stream outage dissemination.
+    """
+
+    stream_number: int = 0
+    status: int = 0
+
+    packet_length: ClassVar[int] = 244
+    transaction_code: ClassVar[int] = 5294
+
+
+# ---------------------------------------------------------------------------
+# Chapter 3 logon/download: system information (1600/1601)
+# ---------------------------------------------------------------------------
 class MarketStatus(BaseModel):
     """ST_MARKET_STATUS / ST_EX_MARKET_STATUS / ST_PL_MARKET_STATUS (8 bytes).
 
@@ -1318,6 +1517,21 @@ SUPPORTED_TRANSCODES: dict[int, type[BaseModel]] = {
      7200: BcastMboMbpMessage,
      7202: BcastTickerMessage,
      7208: BcastOnlyMbpMessage,
+     # Chapter 9 broadcast master data / status
+     7305: SecurityMasterUpdateMessage,
+     7324: InstrumentMasterUpdateMessage,
+     7306: ParticipantMasterUpdateMessage,
+     7320: SecurityStatusUpdateMessage,
+     7210: SecurityStatusUpdateMessage,
+     9010: BroadcastTurnoverExceededMessage,
+     9011: BroadcastTurnoverExceededMessage,
+     6511: BroadcastVctMessage,
+     6521: BroadcastVctMessage,
+     6531: BroadcastVctMessage,
+     6571: BroadcastVctMessage,
+     6501: GeneralMessageBroadcastMessage,
+     5294: BroadcastContMessage,
+     5295: TraderInteractiveMessage,
      # Chapter 11 direct interface login sequence
      2400: GrRequestMessage,
      2401: GrResponseMessage,

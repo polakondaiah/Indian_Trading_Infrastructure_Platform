@@ -26,13 +26,18 @@ from trading_platform.gateways.nnf.protocol.messages import (
     BoxSignOffMessage,
     BoxSignOnRequestMessage,
     BoxSignOnResponseMessage,
+    BroadcastContMessage,
+    BroadcastTurnoverExceededMessage,
+    BroadcastVctMessage,
     DownloadDataMessage,
     ErrorResponseMessage,
     ExchangePortfolioRequestMessage,
     ExchangePortfolioResponseMessage,
+    GeneralMessageBroadcastMessage,
     GrRequestMessage,
     GrResponseMessage,
     HeartbeatMessage,
+    InstrumentMasterUpdateMessage,
     KillSwitchMessage,
     MarketStatus,
     MboInfo,
@@ -45,17 +50,23 @@ from trading_platform.gateways.nnf.protocol.messages import (
     OrderEntryMessage,
     OrderErrorMessage,
     OrderModificationMessage,
+    ParticipantMasterUpdateMessage,
     PortfolioData,
     PriceModificationMessage,
+    SecInfo,
     SecureBoxRegistrationRequestMessage,
     SecureBoxRegistrationResponseMessage,
+    SecurityMasterUpdateMessage,
+    SecurityStatusUpdateMessage,
     SignOffMessage,
     SignOnMessage,
     SystemInfoDataMessage,
     SystemInfoRequestMessage,
     TickerIndexInfo,
+    TokenAndEligibility,
     TradeConfirmationMessage,
     TradeInquiryMessage,
+    TraderInteractiveMessage,
     TrimmedModCxlMessage,
     TrimmedOrderEntryMessage,
     TrimmedOrderResponseMessage,
@@ -663,11 +674,163 @@ def build_bcast_ticker() -> BcastTickerMessage:
     )
 
 
+def build_security_master_update() -> SecurityMasterUpdateMessage:
+    """A synthetic change in security master (7305, 298 bytes)."""
+    return SecurityMasterUpdateMessage(
+        header=BCAST_HEADER(transaction_code=7305, message_length=298, bc_seq_no=4),
+        token=123456,
+        sec_info=SecInfo(
+            instrument_name="OPTIDX",
+            symbol="NIFTY",
+            series="FX",
+            expiry_date=0,
+            strike_price=12000,
+            option_type="CE",
+            ca_level=0,
+        ),
+        permitted_to_trade=1,
+        issued_capital=100000,
+        warning_quantity=1000,
+        freeze_quantity=2000,
+        credit_rating="AAA",
+        issue_rate=8,
+        issue_start_date=0,
+        interest_payment_date=0,
+        issue_maturity_date=0,
+        margin_percentage=10,
+        minimum_lot_quantity=25,
+        board_lot_quantity=75,
+        tick_size=5,
+        name="NIFTY 12000 CE",
+        listing_date=0,
+        expiry_date=0,
+        low_price_range=10000,
+        high_price_range=14000,
+        local_update_date_time=0,
+        delete_flag="N",
+        base_price=12000,
+    )
+
+
+def build_instrument_master_update() -> InstrumentMasterUpdateMessage:
+    """A synthetic change in instrument master (7324, 80 bytes)."""
+    return InstrumentMasterUpdateMessage(
+        header=BCAST_HEADER(transaction_code=7324, message_length=80, bc_seq_no=5),
+        instrument_id=1,
+        instrument_name="OPTIDX",
+        instrument_description="OPTIONS ON INDEX",
+        instrument_update_time=0,
+        delete_flag="N",
+    )
+
+
+def build_participant_master_update() -> ParticipantMasterUpdateMessage:
+    """A synthetic change in participant status (7306, 84 bytes)."""
+    return ParticipantMasterUpdateMessage(
+        header=BCAST_HEADER(transaction_code=7306, message_length=84, bc_seq_no=6),
+        participant_id="PART001",
+        participant_name="PARTICIPANT ONE",
+        participant_status="A",
+        participant_update_date_time=0,
+        delete_flag="N",
+    )
+
+
+def build_security_status_update() -> SecurityStatusUpdateMessage:
+    """A synthetic change of security status (7320, 462 bytes)."""
+    return SecurityStatusUpdateMessage(
+        header=BCAST_HEADER(transaction_code=7320, message_length=462, bc_seq_no=7),
+        number_of_records=2,
+        records=[
+            TokenAndEligibility(token=123456, statuses=[1, 1, 1, 1]),
+            TokenAndEligibility(token=2885, statuses=[2, 2, 2, 2]),
+        ],
+    )
+
+
+def build_turnover_exceeded() -> BroadcastTurnoverExceededMessage:
+    """A synthetic turnover limit exceeded broadcast (9010, 98 bytes)."""
+    return BroadcastTurnoverExceededMessage(
+        header=BCAST_HEADER(transaction_code=9010, message_length=98, bc_seq_no=8),
+        broker_code="BR001",
+        counter_broker_code="BR002",
+        warning_type=2,
+        token=123456,
+        instrument_name="OPTIDX",
+        symbol="NIFTY",
+        expiry_date=0,
+        strike_price=12000,
+        option_type="CE",
+        ca_level=0,
+        trade_number=42,
+        trade_price=12000,
+        trade_volume=75,
+        final="N",
+        filler="",
+    )
+
+
+def build_broadcast_vct() -> BroadcastVctMessage:
+    """A synthetic market status broadcast (6511, 320 bytes)."""
+    return BroadcastVctMessage(
+        header=BCAST_HEADER(transaction_code=6511, message_length=320, bc_seq_no=9),
+        token=123456,
+        sec_info=SecInfo(
+            instrument_name="OPTIDX",
+            symbol="NIFTY",
+            series="FX",
+        ),
+        market_type=1,
+        broadcast_message_length=20,
+        broadcast_message="MARKET OPEN NOW",
+    )
+
+
+def build_general_message_broadcast() -> GeneralMessageBroadcastMessage:
+    """A synthetic general message broadcast (6501, 320 bytes)."""
+    return GeneralMessageBroadcastMessage(
+        header=BCAST_HEADER(transaction_code=6501, message_length=320, bc_seq_no=10),
+        branch_number=1,
+        broker_number="BR001",
+        action_code="MWL",
+        broadcast_message_length=20,
+        broadcast_message="OI LIMIT ALERT",
+    )
+
+
+def build_trader_interactive() -> TraderInteractiveMessage:
+    """A synthetic control message to trader (5295, 290 bytes)."""
+    return TraderInteractiveMessage(
+        header=MESSAGE_HEADER(transaction_code=5295, message_length=290),
+        trader_id=7,
+        broadcast_message_length=20,
+        broadcast_message="WELCOME TO NSE",
+    )
+
+
+def build_broadcast_cont() -> BroadcastContMessage:
+    """A synthetic continuity/outage message (5294, 244 bytes)."""
+    return BroadcastContMessage(
+        header=BCAST_HEADER(transaction_code=5294, message_length=244, bc_seq_no=11),
+        stream_number=1,
+        status=1,
+    )
+
+
 NNF_FIXTURES.update(
     {
         "bcast_mbo_mbp": encode(build_bcast_mbo_mbp()),
         "bcast_only_mbp": encode(build_bcast_only_mbp()),
         "bcast_ticker": encode(build_bcast_ticker()),
+        "bcast_security_master_update": encode(build_security_master_update()),
+        "bcast_instrument_master_update": encode(build_instrument_master_update()),
+        "bcast_participant_master_update": encode(build_participant_master_update()),
+        "bcast_security_status_update": encode(build_security_status_update()),
+        "bcast_turnover_exceeded": encode(build_turnover_exceeded()),
+        "bcast_vct": encode(build_broadcast_vct()),
+        "bcast_general_message": encode(build_general_message_broadcast()),
+        "trader_interactive": encode(build_trader_interactive()),
+        "bcast_cont": encode(build_broadcast_cont()),
     }
 )
 

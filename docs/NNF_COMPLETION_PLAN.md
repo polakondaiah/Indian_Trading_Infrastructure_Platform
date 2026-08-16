@@ -29,19 +29,19 @@ Ground truth: `/tmp/opencode/nnf_protocol.txt` (extracted from
 
 ### Chapter 3 — Logon and Download (partial)
 
-- [ ] `MS_SYSTEM_INFO_REQ` (1600, 44 bytes) / `MS_SYSTEM_INFO_DATA` (1601, 106 bytes)
+- [x] `MS_SYSTEM_INFO_REQ` (1600, 44 bytes) / `MS_SYSTEM_INFO_DATA` (1601, 106 bytes)
   with `ST_MARKET_STATUS` (8B), `ST_EX_MARKET_STATUS` (8B), `ST_PL_MARKET_STATUS` (8B).
-- [ ] `EXCH_PORTFOLIO_REQ` (1775, 44 bytes) / `EXCH_PORTFOLIO_RESP` (1776, 329 bytes:
+- [x] `EXCH_PORTFOLIO_REQ` (1775, 44 bytes) / `EXCH_PORTFOLIO_RESP` (1776, 329 bytes:
   NoOfRecords SHORT@40, MoreRecords CHAR@42, records).
-- [ ] Update Local Database download family:
+- [x] Update Local Database download family:
   `MS_UPDATE_LOCAL_DATABASE` (7300, 82 bytes), `UPDATE_LOCALDB_HEADER` (7307, 42 bytes),
   `UPDATE_LOCALDB_DATA` (7304, 80–548 bytes, wrapped in INNER_MESSAGE_HEADER),
   `UPDATE_LOCALDB_TRAILER` (7308, 42 bytes).
 
 ### Chapter 4 — Order and Trade Management (partial)
 
-- [ ] Batch order cancellation (9002).
-- [ ] Kill switch request / response.
+- [x] Batch order cancellation (9002).
+- [x] Kill switch request / response.
 - [ ] Order limit update (interactive).
 
 ### Chapter 5 — Spread order and trade management (missing)
@@ -70,15 +70,15 @@ Ground truth: `/tmp/opencode/nnf_protocol.txt` (extracted from
 ### Chapter 9 — Broadcast (partial)
 
 - [ ] Compression / sequential packing already handled by BcastPackData envelope — verify.
-- [ ] General message broadcast `MS_BCAST_CONT_MESSAGE` (5294).
+- [x] General message broadcast `MS_BCAST_CONT_MESSAGE` (5294).
 - [ ] System status/parameter change broadcast (7206-family).
-- [ ] `MS_SECURITY_UPDATE_INFO` (7305) security master change, 298 bytes.
+- [x] `MS_SECURITY_UPDATE_INFO` (7305) security master change, 298 bytes.
 - [ ] `MS_BCAST_INDEX_MSTR_CHG` (7325) and `BCAST_INDEX_MAP_TABLE` (7326).
-- [ ] `MS_INSTRUMENT_UPDATE_INFO` (7324) instrument master change.
-- [ ] `PARTICIPANT_UPDATE_INFO` (7306) participant status change, 84 bytes.
-- [ ] `MS_SECURITY_STATUS_UPDATE_INFO` (7320/7210) security status change, 462 bytes.
-- [ ] Turnover limit exceeded / broker reactivated (9010/9011).
-- [ ] Market status change broadcasts (6511/6521/6531/6541/6571).
+- [x] `MS_INSTRUMENT_UPDATE_INFO` (7324) instrument master change.
+- [x] `PARTICIPANT_UPDATE_INFO` (7306) participant status change, 84 bytes.
+- [x] `MS_SECURITY_STATUS_UPDATE_INFO` (7320/7210) security status change, 462 bytes.
+- [x] Turnover limit exceeded / broker reactivated (9010/9011).
+- [x] Market status change broadcasts (6511/6521/6531/6541/6571).
 - [ ] Market watch update (7201/17201).
 - [ ] Multiple index broadcast (7203/17203).
 - [ ] Industry index broadcast (7204-family).
@@ -96,11 +96,11 @@ Ground truth: `/tmp/opencode/nnf_protocol.txt` (extracted from
 
 ### Chapter 11 — Direct interface (missing login sequence)
 
-- [ ] Gateway Router Request (2400) / Response (2401).
-- [ ] Secure Box Registration Request (23008) / Response (23009).
-- [ ] Box Sign On Request (23000) / Response (23001).
-- [ ] User logon with ShowIndex='T' (already partial in loopback).
-- [ ] Box Sign Off (20322).
+- [x] Gateway Router Request (2400) / Response (2401).
+- [x] Secure Box Registration Request (23008) / Response (23009).
+- [x] Box Sign On Request (23000) / Response (23001).
+- [x] User logon with ShowIndex='T' (already partial in loopback).
+- [x] Box Sign Off (20322).
 - [ ] Sequence ordering + reconnection (DR site reconnect).
 
 ### Chapter 12 — Exception handling (partial)
@@ -127,14 +127,14 @@ Ground truth: `/tmp/opencode/nnf_protocol.txt` (extracted from
 
 ## Execution phases (each: implement + unit test + loopback wiring + integration test + gates + commit)
 
-- **Phase A** — Ch 11 direct-interface login: 2400/2401, 23008/23009, 23000/23001, 20322
-  (+ sequence, show-index 'T' user logon, reconnect support).
-- **Phase B** — Ch 3: system info 1600/1601, portfolio 1775/1776, update-LDB 7300/7307/7304/7308.
-- **Phase C** — Ch 4: batch cancel 9002, kill switch, order limit update.
-- **Phase D** — Ch 9 broadcast master data: 7305/7340, 7325/7326, 7324, 7306, 7320/7210,
-  9010/9011, market status 6511/6521/6531/6541/6571, 5294/5295, 7206, 6013, market watch
-  7201/17201, indices 7203/7204, spread MBP 7211, OI 7130, limit protection 7220,
-  reference price 7338 — wired into `market_data/nnf.py`.
+- [x] **Phase A** — Ch 11 direct-interface login: 2400/2401, 23008/23009, 23000/23001, 20322
+  (+ sequence, show-index 'T' user logon, reconnect support).  *committed*
+- [x] **Phase B** — Ch 3: system info 1600/1601, portfolio 1775/1776, update-LDB 7300/7307/7304/7308.  *committed*
+- [x] **Phase C** — Ch 4: batch cancel 9002, kill switch, order limit update.  *committed*
+- [x] **Phase D** — Ch 9 broadcast master data: 7305, 7324, 7306, 7320/7210, 9010/9011,
+  market status 6511/6521/6531/6571, 6501, 5294/5295 — wired into `market_data/nnf.py`.
+  *committed*. Remaining: 7325/7326, 7206, 6013, market watch 7201/17201, indices
+  7203/7204, spread MBP 7211, OI 7130, limit protection 7220, reference price 7338.
 - **Phase E** — Ch 13 CM-BM: 5716/5717, 5730/5731, 5732/5733, 5771/5772, 5738/5739,
   5740/5741, 5744/5745, 5752/5753, 5754/5755, 5427/5428, 5483/5484, kill switches.
 - **Phase F** — Ch 5/6 spread + 2L/3L: MS_SPD_OE_REQUEST family + 7211 + spread master.
