@@ -1467,6 +1467,156 @@ class BoxSignOffMessage(MessagePacket):
 
 
 # ---------------------------------------------------------------------------
+# Chapter 13 CM-BM: limits, reset, unlock (spec Tables 110-123)
+# ---------------------------------------------------------------------------
+
+
+class BranchLimits(BaseModel):
+    """Branch buy/sell value limits (BRANCH_LIMITS, Table 111, 32 bytes)."""
+
+    model_config = ConfigDict(validate_assignment=True)
+
+    branch_buy_value_limit: float = 0.0
+    branch_sell_value_limit: float = 0.0
+    reserved: str = " " * 16
+
+    packet_length: ClassVar[int] = 32
+
+
+class BranchOrderValueLimitUpdateMessage(MessagePacket):
+    """Branch order value limit update req/resp (5716/5717, 136 bytes).
+
+    BRANCH_LIMITS[0] is for Futures and BRANCH_LIMITS[1] for Options (spec
+    Chapter 13, Branch Order Value Limit).
+    """
+
+    broker_id: str = " " * 5
+    reserved: str = " " * 25
+    branch_id: int = 0
+    branch_limits: list[BranchLimits] = []
+
+    packet_length: ClassVar[int] = 136
+
+
+class UserLimits(BaseModel):
+    """User buy/sell value limits (USER_LIMITS, Table 113, 64 bytes)."""
+
+    model_config = ConfigDict(validate_assignment=True)
+
+    reserved: str = " " * 32
+    user_order_buy_value_limit: float = 0.0
+    user_order_sell_value_limit: float = 0.0
+    reserved2: str = " " * 16
+
+    packet_length: ClassVar[int] = 64
+
+
+class UserOrderValueLimitUpdateMessage(MessagePacket):
+    """User order value limit update req/resp (5730/5731, 208 bytes).
+
+    USER_LIMITS[0] is for Futures and USER_LIMITS[1] for Options (spec
+    Chapter 13, User Order Value Limit).
+    """
+
+    broker_id: str = " " * 5
+    reserved: str = " " * 1
+    branch_id: int = 0
+    reserved2: str = " " * 26
+    user_id: int = 0
+    reserved3: str = " " * 2
+    user_limits: list[UserLimits] = []
+
+    packet_length: ClassVar[int] = 208
+
+
+class NormalOrderLimitUpdateMessage(MessagePacket):
+    """Normal/spread order limit update req/resp (5732/5733/5771/5772, 66 bytes).
+
+    The spread order limit update (5771/5772) reuses this exact layout (spec
+    Chapter 13, Order Limit / Spread Order Limit).
+    """
+
+    broker_id: str = " " * 5
+    reserved: str = " " * 1
+    user_id: int = 0
+    order_qty_limit: float = 0.0
+    order_val_limit: float = 0.0
+
+    packet_length: ClassVar[int] = 66
+
+
+class ResetUserPasswordMessage(MessagePacket):
+    """Reset user password req/resp (5740/5741, 58 bytes)."""
+
+    user_id: int = 0
+    reserved: str = " " * 14
+
+    packet_length: ClassVar[int] = 58
+
+
+class ColUserStatusChangeRequest(MessagePacket):
+    """Cancel-on-logout status change request (COL_USER_STATUS_CHANGE_IN 5744, 52 bytes)."""
+
+    user_id: int = 0
+    col_user_bit: str = "0"
+    reserved: str = " " * 7
+
+    packet_length: ClassVar[int] = 52
+
+
+class ColUserStatusChangeResponse(MessagePacket):
+    """Cancel-on-logout status change response (5745, 46 bytes)."""
+
+    user_id: int = 0
+    col_user_bit: str = "0"
+    reserved: str = " " * 1
+
+    packet_length: ClassVar[int] = 46
+
+
+class UserTrdModCxlStatusChangeRequest(MessagePacket):
+    """Trade mod/cxl status change request (USER_TRD_MOD/CXL_STATUS_CHG_IN 5738, 52 bytes)."""
+
+    user_id: int = 0
+    trd_mod_cxl_bit: str = "Y"
+    reserved: str = " " * 7
+
+    packet_length: ClassVar[int] = 52
+
+
+class UserTrdModCxlStatusChangeResponse(MessagePacket):
+    """Trade mod/cxl status change response (USER_TRD_MOD/CXL_STATUS_CHG_OUT 5739, 46 bytes)."""
+
+    user_id: int = 0
+    trd_mod_cxl_bit: str = "Y"
+    reserved: str = " " * 1
+
+    packet_length: ClassVar[int] = 46
+
+
+class UserAddrUnlockRequest(MessagePacket):
+    """User address unlock request (USER_ADDR_UNLOCK_IN 5427, 114 bytes)."""
+
+    user_id: int = 0
+    reserved: str = " " * 70
+
+    packet_length: ClassVar[int] = 114
+
+
+class UserAddrUnlockConfirmMessage(MessagePacket):
+    """User unlock confirm/approve/reject (5428/5483/5484, 80 bytes).
+
+    All three responses share the USER_ADDR_UNLOCK_CONFIRM_FO layout
+    (Table 122/123).
+    """
+
+    user_id: int = 0
+    reserved: str = " " * 36
+
+    packet_length: ClassVar[int] = 80
+
+
+# ---------------------------------------------------------------------------
 # Supported transcode map (subset modelled in this phase).
 # ---------------------------------------------------------------------------
 
@@ -1550,6 +1700,25 @@ SUPPORTED_TRANSCODES: dict[int, type[BaseModel]] = {
      7307: UpdateLdbHeaderMessage,
      7304: UpdateLdbDataMessage,
      7308: UpdateLdbTrailerMessage,
+     # Chapter 13 CM-BM: limits, reset, unlock
+     5716: BranchOrderValueLimitUpdateMessage,
+     5717: BranchOrderValueLimitUpdateMessage,
+     5730: UserOrderValueLimitUpdateMessage,
+     5731: UserOrderValueLimitUpdateMessage,
+     5732: NormalOrderLimitUpdateMessage,
+     5733: NormalOrderLimitUpdateMessage,
+     5771: NormalOrderLimitUpdateMessage,
+     5772: NormalOrderLimitUpdateMessage,
+     5740: ResetUserPasswordMessage,
+     5741: ResetUserPasswordMessage,
+     5744: ColUserStatusChangeRequest,
+     5745: ColUserStatusChangeResponse,
+     5738: UserTrdModCxlStatusChangeRequest,
+     5739: UserTrdModCxlStatusChangeResponse,
+     5427: UserAddrUnlockRequest,
+     5428: UserAddrUnlockConfirmMessage,
+     5483: UserAddrUnlockConfirmMessage,
+     5484: UserAddrUnlockConfirmMessage,
 }
 
 

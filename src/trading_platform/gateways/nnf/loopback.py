@@ -63,8 +63,11 @@ from trading_platform.gateways.nnf.protocol.messages import (
     BoxSignOffMessage,
     BoxSignOnRequestMessage,
     BoxSignOnResponseMessage,
+    BranchOrderValueLimitUpdateMessage,
     BroadcastContMessage,
     BroadcastVctMessage,
+    ColUserStatusChangeRequest,
+    ColUserStatusChangeResponse,
     DownloadDataMessage,
     DownloadHeaderMessage,
     DownloadTrailerMessage,
@@ -76,6 +79,7 @@ from trading_platform.gateways.nnf.protocol.messages import (
     MboInfo,
     MbpInfo,
     MbpInformation,
+    NormalOrderLimitUpdateMessage,
     OnlyMbpData,
     OrderCancellationConfirmationMessage,
     OrderCancellationRejectMessage,
@@ -85,6 +89,7 @@ from trading_platform.gateways.nnf.protocol.messages import (
     OrderModificationConfirmationMessage,
     OrderModificationRejectMessage,
     PortfolioData,
+    ResetUserPasswordMessage,
     SecInfo,
     SecureBoxRegistrationResponseMessage,
     SecurityMasterUpdateMessage,
@@ -102,6 +107,11 @@ from trading_platform.gateways.nnf.protocol.messages import (
     TrimmedOrderResponseMessage,
     TrimmedTradeConfirmationMessage,
     UpdateLdbHeaderMessage,
+    UserAddrUnlockConfirmMessage,
+    UserAddrUnlockRequest,
+    UserOrderValueLimitUpdateMessage,
+    UserTrdModCxlStatusChangeRequest,
+    UserTrdModCxlStatusChangeResponse,
 )
 
 codec = NNFCodec()
@@ -411,6 +421,22 @@ class FakeExchangeServer:
             return self._trade_modification_response(message)
         if transcode == 5440:
             return self._trade_cancellation_response(message)
+        if transcode == 5716:
+            return self._branch_order_value_limit_update_response(message)
+        if transcode == 5730:
+            return self._user_order_value_limit_update_response(message)
+        if transcode == 5732:
+            return self._normal_order_limit_update_response(message, 5733)
+        if transcode == 5771:
+            return self._normal_order_limit_update_response(message, 5772)
+        if transcode == 5740:
+            return self._reset_user_password_response(message)
+        if transcode == 5744:
+            return self._col_user_status_change_response(message)
+        if transcode == 5738:
+            return self._user_trd_mod_status_change_response(message)
+        if transcode == 5427:
+            return self._user_addr_unlock_response(message)
         return None
 
     # ------------------------------------------------------------- responses
@@ -651,6 +677,156 @@ class FakeExchangeServer:
             ),
             order_number=0,
             reason_code=0,
+        )
+
+    def _branch_order_value_limit_update_response(
+        self, message: object
+    ) -> BranchOrderValueLimitUpdateMessage:
+        """Echo a branch order value limit update (5716 -> 5717)."""
+        request = (
+            message
+            if isinstance(message, BranchOrderValueLimitUpdateMessage)
+            else BranchOrderValueLimitUpdateMessage(
+                header=MESSAGE_HEADER(transaction_code=5716, message_length=136)
+            )
+        )
+        return BranchOrderValueLimitUpdateMessage(
+            header=MESSAGE_HEADER(
+                transaction_code=5717,
+                message_length=136,
+                error_code=0,
+            ),
+            broker_id=request.broker_id,
+            branch_id=request.branch_id,
+            branch_limits=list(request.branch_limits),
+        )
+
+    def _user_order_value_limit_update_response(
+        self, message: object
+    ) -> UserOrderValueLimitUpdateMessage:
+        """Echo a user order value limit update (5730 -> 5731)."""
+        request = (
+            message
+            if isinstance(message, UserOrderValueLimitUpdateMessage)
+            else UserOrderValueLimitUpdateMessage(
+                header=MESSAGE_HEADER(transaction_code=5730, message_length=208)
+            )
+        )
+        return UserOrderValueLimitUpdateMessage(
+            header=MESSAGE_HEADER(
+                transaction_code=5731,
+                message_length=208,
+                error_code=0,
+            ),
+            broker_id=request.broker_id,
+            branch_id=request.branch_id,
+            user_id=request.user_id,
+            user_limits=list(request.user_limits),
+        )
+
+    def _normal_order_limit_update_response(
+        self, message: object, response_code: int
+    ) -> NormalOrderLimitUpdateMessage:
+        """Echo a normal/spread order limit update (5732 -> 5733, 5771 -> 5772)."""
+        request = (
+            message
+            if isinstance(message, NormalOrderLimitUpdateMessage)
+            else NormalOrderLimitUpdateMessage(
+                header=MESSAGE_HEADER(transaction_code=5732, message_length=66)
+            )
+        )
+        return NormalOrderLimitUpdateMessage(
+            header=MESSAGE_HEADER(
+                transaction_code=response_code,
+                message_length=66,
+                error_code=0,
+            ),
+            broker_id=request.broker_id,
+            user_id=request.user_id,
+            order_qty_limit=request.order_qty_limit,
+            order_val_limit=request.order_val_limit,
+        )
+
+    def _reset_user_password_response(
+        self, message: object
+    ) -> ResetUserPasswordMessage:
+        """Echo a reset user password request (5740 -> 5741)."""
+        request = (
+            message
+            if isinstance(message, ResetUserPasswordMessage)
+            else ResetUserPasswordMessage(
+                header=MESSAGE_HEADER(transaction_code=5740, message_length=58)
+            )
+        )
+        return ResetUserPasswordMessage(
+            header=MESSAGE_HEADER(
+                transaction_code=5741,
+                message_length=58,
+                error_code=0,
+            ),
+            user_id=request.user_id,
+        )
+
+    def _col_user_status_change_response(
+        self, message: object
+    ) -> ColUserStatusChangeResponse:
+        """Echo a COL status change request (5744 -> 5745)."""
+        request = (
+            message
+            if isinstance(message, ColUserStatusChangeRequest)
+            else ColUserStatusChangeRequest(
+                header=MESSAGE_HEADER(transaction_code=5744, message_length=52)
+            )
+        )
+        return ColUserStatusChangeResponse(
+            header=MESSAGE_HEADER(
+                transaction_code=5745,
+                message_length=46,
+                error_code=0,
+            ),
+            user_id=request.user_id,
+            col_user_bit=request.col_user_bit,
+        )
+
+    def _user_trd_mod_status_change_response(
+        self, message: object
+    ) -> UserTrdModCxlStatusChangeResponse:
+        """Echo a trade-mod/cxl status change request (5738 -> 5739)."""
+        request = (
+            message
+            if isinstance(message, UserTrdModCxlStatusChangeRequest)
+            else UserTrdModCxlStatusChangeRequest(
+                header=MESSAGE_HEADER(transaction_code=5738, message_length=52)
+            )
+        )
+        return UserTrdModCxlStatusChangeResponse(
+            header=MESSAGE_HEADER(
+                transaction_code=5739,
+                message_length=46,
+                error_code=0,
+            ),
+            user_id=request.user_id,
+            trd_mod_cxl_bit=request.trd_mod_cxl_bit,
+        )
+
+    def _user_addr_unlock_response(
+        self, message: object
+    ) -> UserAddrUnlockConfirmMessage:
+        """Echo a user unlock request (5427 -> 5428 confirm)."""
+        request = (
+            message
+            if isinstance(message, UserAddrUnlockRequest)
+            else UserAddrUnlockRequest(
+                header=MESSAGE_HEADER(transaction_code=5427, message_length=114)
+            )
+        )
+        return UserAddrUnlockConfirmMessage(
+            header=MESSAGE_HEADER(
+                transaction_code=5428,
+                message_length=80,
+                error_code=0,
+            ),
+            user_id=request.user_id,
         )
 
     def _order_entry_response(self, message: object) -> object:

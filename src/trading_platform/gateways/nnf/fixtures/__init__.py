@@ -26,9 +26,12 @@ from trading_platform.gateways.nnf.protocol.messages import (
     BoxSignOffMessage,
     BoxSignOnRequestMessage,
     BoxSignOnResponseMessage,
+    BranchLimits,
+    BranchOrderValueLimitUpdateMessage,
     BroadcastContMessage,
     BroadcastTurnoverExceededMessage,
     BroadcastVctMessage,
+    ColUserStatusChangeRequest,
     DownloadDataMessage,
     ErrorResponseMessage,
     ExchangePortfolioRequestMessage,
@@ -44,6 +47,7 @@ from trading_platform.gateways.nnf.protocol.messages import (
     MbpInfo,
     MbpInformation,
     MessageDownloadRequest,
+    NormalOrderLimitUpdateMessage,
     OnlyMbpData,
     OrderCancellationMessage,
     OrderConfirmationMessage,
@@ -53,6 +57,7 @@ from trading_platform.gateways.nnf.protocol.messages import (
     ParticipantMasterUpdateMessage,
     PortfolioData,
     PriceModificationMessage,
+    ResetUserPasswordMessage,
     SecInfo,
     SecureBoxRegistrationRequestMessage,
     SecureBoxRegistrationResponseMessage,
@@ -75,6 +80,10 @@ from trading_platform.gateways.nnf.protocol.messages import (
     UpdateLdbHeaderMessage,
     UpdateLdbTrailerMessage,
     UpdateLocalDatabaseMessage,
+    UserAddrUnlockRequest,
+    UserLimits,
+    UserOrderValueLimitUpdateMessage,
+    UserTrdModCxlStatusChangeRequest,
 )
 
 #: Label clarifying the provenance of these fixtures.
@@ -817,6 +826,101 @@ def build_broadcast_cont() -> BroadcastContMessage:
     )
 
 
+def build_branch_order_value_limit_update() -> BranchOrderValueLimitUpdateMessage:
+    """A synthetic branch order value limit update (5716/5717, 136 bytes)."""
+    return BranchOrderValueLimitUpdateMessage(
+        header=MESSAGE_HEADER(transaction_code=5716, message_length=136),
+        broker_id="BR001",
+        branch_id=7,
+        branch_limits=[
+            BranchLimits(
+                branch_buy_value_limit=1_000_000_000,
+                branch_sell_value_limit=2_000_000_000,
+            ),
+            BranchLimits(
+                branch_buy_value_limit=500_000_000,
+                branch_sell_value_limit=750_000_000,
+            ),
+        ],
+    )
+
+
+def build_user_order_value_limit_update() -> UserOrderValueLimitUpdateMessage:
+    """A synthetic user order value limit update (5730/5731, 208 bytes)."""
+    return UserOrderValueLimitUpdateMessage(
+        header=MESSAGE_HEADER(transaction_code=5730, message_length=208),
+        broker_id="BR001",
+        branch_id=7,
+        user_id=5,
+        user_limits=[
+            UserLimits(
+                user_order_buy_value_limit=1_000_000_000,
+                user_order_sell_value_limit=1_500_000_000,
+            ),
+            UserLimits(
+                user_order_buy_value_limit=250_000_000,
+                user_order_sell_value_limit=300_000_000,
+            ),
+        ],
+    )
+
+
+def build_normal_order_limit_update() -> NormalOrderLimitUpdateMessage:
+    """A synthetic normal order limit update (5732/5733, 66 bytes)."""
+    return NormalOrderLimitUpdateMessage(
+        header=MESSAGE_HEADER(transaction_code=5732, message_length=66),
+        broker_id="BR001",
+        user_id=5,
+        order_qty_limit=100000,
+        order_val_limit=250_000_000_000,
+    )
+
+
+def build_spread_order_limit_update() -> NormalOrderLimitUpdateMessage:
+    """A synthetic spread order limit update (5771/5772, 66 bytes)."""
+    return NormalOrderLimitUpdateMessage(
+        header=MESSAGE_HEADER(transaction_code=5771, message_length=66),
+        broker_id="BR001",
+        user_id=5,
+        order_qty_limit=50000,
+        order_val_limit=100_000_000_000,
+    )
+
+
+def build_reset_user_password() -> ResetUserPasswordMessage:
+    """A synthetic reset user password request (5740/5741, 58 bytes)."""
+    return ResetUserPasswordMessage(
+        header=MESSAGE_HEADER(transaction_code=5740, message_length=58),
+        user_id=5,
+    )
+
+
+def build_col_user_status_change() -> ColUserStatusChangeRequest:
+    """A synthetic COL status change request (5744, 52 bytes)."""
+    return ColUserStatusChangeRequest(
+        header=MESSAGE_HEADER(transaction_code=5744, message_length=52),
+        user_id=5,
+        col_user_bit="1",
+    )
+
+
+def build_user_trd_mod_status_change() -> UserTrdModCxlStatusChangeRequest:
+    """A synthetic trade-mod status change request (5738, 52 bytes)."""
+    return UserTrdModCxlStatusChangeRequest(
+        header=MESSAGE_HEADER(transaction_code=5738, message_length=52),
+        user_id=5,
+        trd_mod_cxl_bit="Y",
+    )
+
+
+def build_user_addr_unlock_request() -> UserAddrUnlockRequest:
+    """A synthetic user address unlock request (5427, 114 bytes)."""
+    return UserAddrUnlockRequest(
+        header=MESSAGE_HEADER(transaction_code=5427, message_length=114),
+        user_id=5,
+    )
+
+
 NNF_FIXTURES.update(
     {
         "bcast_mbo_mbp": encode(build_bcast_mbo_mbp()),
@@ -831,6 +935,18 @@ NNF_FIXTURES.update(
         "bcast_general_message": encode(build_general_message_broadcast()),
         "trader_interactive": encode(build_trader_interactive()),
         "bcast_cont": encode(build_broadcast_cont()),
+        "branch_order_value_limit_update": encode(
+            build_branch_order_value_limit_update()
+        ),
+        "user_order_value_limit_update": encode(
+            build_user_order_value_limit_update()
+        ),
+        "normal_order_limit_update": encode(build_normal_order_limit_update()),
+        "spread_order_limit_update": encode(build_spread_order_limit_update()),
+        "reset_user_password": encode(build_reset_user_password()),
+        "col_user_status_change": encode(build_col_user_status_change()),
+        "user_trd_mod_status_change": encode(build_user_trd_mod_status_change()),
+        "user_addr_unlock_request": encode(build_user_addr_unlock_request()),
     }
 )
 

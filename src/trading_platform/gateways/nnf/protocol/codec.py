@@ -29,9 +29,13 @@ from trading_platform.gateways.nnf.protocol.messages import (
     BoxSignOffMessage,
     BoxSignOnRequestMessage,
     BoxSignOnResponseMessage,
+    BranchLimits,
+    BranchOrderValueLimitUpdateMessage,
     BroadcastContMessage,
     BroadcastTurnoverExceededMessage,
     BroadcastVctMessage,
+    ColUserStatusChangeRequest,
+    ColUserStatusChangeResponse,
     DownloadDataMessage,
     DownloadHeaderMessage,
     DownloadTrailerMessage,
@@ -50,11 +54,13 @@ from trading_platform.gateways.nnf.protocol.messages import (
     MbpInformation,
     MessageDownloadRequest,
     MessagePacket,
+    NormalOrderLimitUpdateMessage,
     OnlyMbpData,
     OrderEntryMessage,
     ParticipantMasterUpdateMessage,
     PortfolioData,
     PriceModificationMessage,
+    ResetUserPasswordMessage,
     SecInfo,
     SecureBoxRegistrationRequestMessage,
     SecureBoxRegistrationResponseMessage,
@@ -79,6 +85,12 @@ from trading_platform.gateways.nnf.protocol.messages import (
     UpdateLdbHeaderMessage,
     UpdateLdbTrailerMessage,
     UpdateLocalDatabaseMessage,
+    UserAddrUnlockConfirmMessage,
+    UserAddrUnlockRequest,
+    UserLimits,
+    UserOrderValueLimitUpdateMessage,
+    UserTrdModCxlStatusChangeRequest,
+    UserTrdModCxlStatusChangeResponse,
 )
 
 
@@ -1936,6 +1948,298 @@ def decode_box_sign_off(raw: bytes, header: MESSAGE_HEADER) -> BoxSignOffMessage
 
 
 # ---------------------------------------------------------------------------
+# Chapter 13 CM-BM: branch/user limits, reset, unlock (Tables 110-123)
+# ---------------------------------------------------------------------------
+
+
+def _encode_branch_limits(limit: BranchLimits) -> bytes:
+    return (
+        struct.pack(">dd", limit.branch_buy_value_limit, limit.branch_sell_value_limit)
+        + _pad_ascii(limit.reserved, 16)
+    )
+
+
+def _decode_branch_limits(raw: bytes, offset: int) -> BranchLimits:
+    buy, sell = struct.unpack_from(">dd", raw, offset)
+    return BranchLimits(
+        branch_buy_value_limit=buy,
+        branch_sell_value_limit=sell,
+        reserved=_unpad_ascii(raw[offset + 16 : offset + 32]),
+    )
+
+
+def encode_branch_order_value_limit_update(
+    message: BranchOrderValueLimitUpdateMessage,
+) -> bytes:
+    buffer = bytearray(b"\x00" * 136)
+    buffer[: _HEADER_SIZE] = encode_header(message.build_header())
+    buffer[40:45] = _pad_ascii(message.broker_id, 5)
+    buffer[45:70] = _pad_ascii(message.reserved, 25)
+    struct.pack_into(">h", buffer, 70, message.branch_id)
+    limits = list(message.branch_limits)
+    for index in range(2):
+        limit = limits[index] if index < len(limits) else BranchLimits()
+        buffer[72 + index * 32 : 72 + (index + 1) * 32] = _encode_branch_limits(limit)
+    return bytes(buffer)
+
+
+def decode_branch_order_value_limit_update(
+    raw: bytes, header: MESSAGE_HEADER
+) -> BranchOrderValueLimitUpdateMessage:
+    if len(raw) < 136:
+        raise ValueError(f"BRANCH_ORD_VAL_LIMIT_UPDATE too short: {len(raw)}")
+    return BranchOrderValueLimitUpdateMessage(
+        header=header,
+        broker_id=_unpad_ascii(raw[40:45]),
+        reserved=_unpad_ascii(raw[45:70]),
+        branch_id=struct.unpack_from(">h", raw, 70)[0],
+        branch_limits=[
+            _decode_branch_limits(raw, 72),
+            _decode_branch_limits(raw, 104),
+        ],
+    )
+
+
+def _encode_user_limits(limit: UserLimits) -> bytes:
+    return (
+        _pad_ascii(limit.reserved, 32)
+        + struct.pack(
+            ">dd", limit.user_order_buy_value_limit, limit.user_order_sell_value_limit
+        )
+        + _pad_ascii(limit.reserved2, 16)
+    )
+
+
+def _decode_user_limits(raw: bytes, offset: int) -> UserLimits:
+    buy, sell = struct.unpack_from(">dd", raw, offset + 32)
+    return UserLimits(
+        reserved=_unpad_ascii(raw[offset : offset + 32]),
+        user_order_buy_value_limit=buy,
+        user_order_sell_value_limit=sell,
+        reserved2=_unpad_ascii(raw[offset + 48 : offset + 64]),
+    )
+
+
+def encode_user_order_value_limit_update(
+    message: UserOrderValueLimitUpdateMessage,
+) -> bytes:
+    buffer = bytearray(b"\x00" * 208)
+    buffer[: _HEADER_SIZE] = encode_header(message.build_header())
+    buffer[40:45] = _pad_ascii(message.broker_id, 5)
+    buffer[45:46] = _pad_ascii(message.reserved, 1)
+    struct.pack_into(">h", buffer, 46, message.branch_id)
+    buffer[48:74] = _pad_ascii(message.reserved2, 26)
+    struct.pack_into(">i", buffer, 74, message.user_id)
+    buffer[78:80] = _pad_ascii(message.reserved3, 2)
+    limits = list(message.user_limits)
+    for index in range(2):
+        limit = limits[index] if index < len(limits) else UserLimits()
+        buffer[80 + index * 64 : 80 + (index + 1) * 64] = _encode_user_limits(limit)
+    return bytes(buffer)
+
+
+def decode_user_order_value_limit_update(
+    raw: bytes, header: MESSAGE_HEADER
+) -> UserOrderValueLimitUpdateMessage:
+    if len(raw) < 208:
+        raise ValueError(f"USER_ORD_VAL_LIMIT_UPDATE too short: {len(raw)}")
+    return UserOrderValueLimitUpdateMessage(
+        header=header,
+        broker_id=_unpad_ascii(raw[40:45]),
+        reserved=_unpad_ascii(raw[45:46]),
+        branch_id=struct.unpack_from(">h", raw, 46)[0],
+        reserved2=_unpad_ascii(raw[48:74]),
+        user_id=struct.unpack_from(">i", raw, 74)[0],
+        reserved3=_unpad_ascii(raw[78:80]),
+        user_limits=[
+            _decode_user_limits(raw, 80),
+            _decode_user_limits(raw, 144),
+        ],
+    )
+
+
+def encode_normal_order_limit_update(message: NormalOrderLimitUpdateMessage) -> bytes:
+    buffer = bytearray(b"\x00" * 66)
+    buffer[: _HEADER_SIZE] = encode_header(message.build_header())
+    buffer[40:45] = _pad_ascii(message.broker_id, 5)
+    buffer[45:46] = _pad_ascii(message.reserved, 1)
+    struct.pack_into(">i", buffer, 46, message.user_id)
+    struct.pack_into(">d", buffer, 50, message.order_qty_limit)
+    struct.pack_into(">d", buffer, 58, message.order_val_limit)
+    return bytes(buffer)
+
+
+def decode_normal_order_limit_update(
+    raw: bytes, header: MESSAGE_HEADER
+) -> NormalOrderLimitUpdateMessage:
+    if len(raw) < 66:
+        raise ValueError(f"NORMAL_ORD_LIMIT_UPDATE too short: {len(raw)}")
+    return NormalOrderLimitUpdateMessage(
+        header=header,
+        broker_id=_unpad_ascii(raw[40:45]),
+        reserved=_unpad_ascii(raw[45:46]),
+        user_id=struct.unpack_from(">i", raw, 46)[0],
+        order_qty_limit=struct.unpack_from(">d", raw, 50)[0],
+        order_val_limit=struct.unpack_from(">d", raw, 58)[0],
+    )
+
+
+def encode_reset_user_password(message: ResetUserPasswordMessage) -> bytes:
+    buffer = bytearray(b"\x00" * 58)
+    buffer[: _HEADER_SIZE] = encode_header(message.build_header())
+    struct.pack_into(">i", buffer, 40, message.user_id)
+    buffer[44:58] = _pad_ascii(message.reserved, 14)
+    return bytes(buffer)
+
+
+def decode_reset_user_password(
+    raw: bytes, header: MESSAGE_HEADER
+) -> ResetUserPasswordMessage:
+    if len(raw) < 58:
+        raise ValueError(f"RESET_USER_PASSWORD too short: {len(raw)}")
+    return ResetUserPasswordMessage(
+        header=header,
+        user_id=struct.unpack_from(">i", raw, 40)[0],
+        reserved=_unpad_ascii(raw[44:58]),
+    )
+
+
+def encode_col_user_status_change(
+    message: ColUserStatusChangeRequest | ColUserStatusChangeResponse,
+) -> bytes:
+    length = message.packet_length
+    buffer = bytearray(b"\x00" * length)
+    buffer[: _HEADER_SIZE] = encode_header(message.build_header())
+    struct.pack_into(">i", buffer, 40, message.user_id)
+    buffer[44:45] = _pad_ascii(message.col_user_bit, 1)
+    return bytes(buffer)
+
+
+def decode_col_user_status_change_request(
+    raw: bytes, header: MESSAGE_HEADER
+) -> ColUserStatusChangeRequest:
+    if len(raw) < 52:
+        raise ValueError(f"COL_USER_STATUS_CHANGE_IN too short: {len(raw)}")
+    return ColUserStatusChangeRequest(
+        header=header,
+        user_id=struct.unpack_from(">i", raw, 40)[0],
+        col_user_bit=_unpad_ascii(raw[44:45]),
+    )
+
+
+def decode_col_user_status_change_response(
+    raw: bytes, header: MESSAGE_HEADER
+) -> ColUserStatusChangeResponse:
+    if len(raw) < 46:
+        raise ValueError(f"COL_USER_STATUS_CHANGE_OUT too short: {len(raw)}")
+    return ColUserStatusChangeResponse(
+        header=header,
+        user_id=struct.unpack_from(">i", raw, 40)[0],
+        col_user_bit=_unpad_ascii(raw[44:45]),
+    )
+
+
+def encode_user_trd_mod_cxl_status_change(
+    message: UserTrdModCxlStatusChangeRequest | UserTrdModCxlStatusChangeResponse,
+) -> bytes:
+    length = message.packet_length
+    buffer = bytearray(b"\x00" * length)
+    buffer[: _HEADER_SIZE] = encode_header(message.build_header())
+    struct.pack_into(">i", buffer, 40, message.user_id)
+    buffer[44:45] = _pad_ascii(message.trd_mod_cxl_bit, 1)
+    return bytes(buffer)
+
+
+def decode_user_trd_mod_cxl_status_change_request(
+    raw: bytes, header: MESSAGE_HEADER
+) -> UserTrdModCxlStatusChangeRequest:
+    if len(raw) < 52:
+        raise ValueError(f"USER_TRD_MOD/CXL_STATUS_CHG_IN too short: {len(raw)}")
+    return UserTrdModCxlStatusChangeRequest(
+        header=header,
+        user_id=struct.unpack_from(">i", raw, 40)[0],
+        trd_mod_cxl_bit=_unpad_ascii(raw[44:45]),
+    )
+
+
+def decode_user_trd_mod_cxl_status_change_response(
+    raw: bytes, header: MESSAGE_HEADER
+) -> UserTrdModCxlStatusChangeResponse:
+    if len(raw) < 46:
+        raise ValueError(f"USER_TRD_MOD/CXL_STATUS_CHG_OUT too short: {len(raw)}")
+    return UserTrdModCxlStatusChangeResponse(
+        header=header,
+        user_id=struct.unpack_from(">i", raw, 40)[0],
+        trd_mod_cxl_bit=_unpad_ascii(raw[44:45]),
+    )
+
+
+def encode_user_addr_unlock_request(message: UserAddrUnlockRequest) -> bytes:
+    buffer = bytearray(b"\x00" * 114)
+    buffer[: _HEADER_SIZE] = encode_header(message.build_header())
+    struct.pack_into(">i", buffer, 40, message.user_id)
+    buffer[44:114] = _pad_ascii(message.reserved, 70)
+    return bytes(buffer)
+
+
+def decode_user_addr_unlock_request(
+    raw: bytes, header: MESSAGE_HEADER
+) -> UserAddrUnlockRequest:
+    if len(raw) < 114:
+        raise ValueError(f"USER_ADDR_UNLOCK_IN too short: {len(raw)}")
+    return UserAddrUnlockRequest(
+        header=header,
+        user_id=struct.unpack_from(">i", raw, 40)[0],
+        reserved=_unpad_ascii(raw[44:114]),
+    )
+
+
+def encode_user_addr_unlock_confirm(message: UserAddrUnlockConfirmMessage) -> bytes:
+    buffer = bytearray(b"\x00" * 80)
+    buffer[: _HEADER_SIZE] = encode_header(message.build_header())
+    struct.pack_into(">i", buffer, 40, message.user_id)
+    buffer[44:80] = _pad_ascii(message.reserved, 36)
+    return bytes(buffer)
+
+
+def decode_user_addr_unlock_confirm(
+    raw: bytes, header: MESSAGE_HEADER
+) -> UserAddrUnlockConfirmMessage:
+    if len(raw) < 80:
+        raise ValueError(f"USER_ADDR_UNLOCK_CONFIRM too short: {len(raw)}")
+    return UserAddrUnlockConfirmMessage(
+        header=header,
+        user_id=struct.unpack_from(">i", raw, 40)[0],
+        reserved=_unpad_ascii(raw[44:80]),
+    )
+
+
+def validate_cm_bm_layout() -> None:
+    """Assert Chapter 13 packet length invariants (spec Tables 110-123).
+
+    - BRANCH_ORD_VAL_LIMIT_UPDATE is 136 = 40 + 30 + 2 + 2 * 32 bytes.
+    - USER_ORD_VAL_LIMIT_UPDATE is 208 = 40 + 40 + 2 * 64 bytes.
+    - NORMAL_ORD_LIMIT_UPDATE (and its spread twin) is 66 bytes.
+    - RESET_USER_PASSWORD is 58 bytes; COL and TRD-MOD requests 52, responses 46.
+    - USER_ADDR_UNLOCK_IN is 114 bytes; its confirm/approve/reject are 80 bytes.
+    """
+    assert BranchOrderValueLimitUpdateMessage.packet_length == 136
+    assert BranchLimits.packet_length == 32
+    assert 40 + 30 + 2 + 2 * 32 == 136
+    assert UserOrderValueLimitUpdateMessage.packet_length == 208
+    assert UserLimits.packet_length == 64
+    assert 40 + 34 + 4 + 2 + 2 * 64 == 208
+    assert NormalOrderLimitUpdateMessage.packet_length == 66
+    assert ResetUserPasswordMessage.packet_length == 58
+    assert ColUserStatusChangeRequest.packet_length == 52
+    assert ColUserStatusChangeResponse.packet_length == 46
+    assert UserTrdModCxlStatusChangeRequest.packet_length == 52
+    assert UserTrdModCxlStatusChangeResponse.packet_length == 46
+    assert UserAddrUnlockRequest.packet_length == 114
+    assert UserAddrUnlockConfirmMessage.packet_length == 80
+
+
+# ---------------------------------------------------------------------------
 # Chapter 3 logon/download: system information (1600/1601)
 # ---------------------------------------------------------------------------
 
@@ -2287,6 +2591,26 @@ class NNFCodec:
             return encode_update_ldb_trailer(message)
         if isinstance(message, UpdateLdbDataMessage):
             return encode_header(message.build_header()) + message.payload
+        if isinstance(message, BranchOrderValueLimitUpdateMessage):
+            return encode_branch_order_value_limit_update(message)
+        if isinstance(message, UserOrderValueLimitUpdateMessage):
+            return encode_user_order_value_limit_update(message)
+        if isinstance(message, NormalOrderLimitUpdateMessage):
+            return encode_normal_order_limit_update(message)
+        if isinstance(message, ResetUserPasswordMessage):
+            return encode_reset_user_password(message)
+        if isinstance(message, ColUserStatusChangeRequest):
+            return encode_col_user_status_change(message)
+        if isinstance(message, ColUserStatusChangeResponse):
+            return encode_col_user_status_change(message)
+        if isinstance(message, UserTrdModCxlStatusChangeRequest):
+            return encode_user_trd_mod_cxl_status_change(message)
+        if isinstance(message, UserTrdModCxlStatusChangeResponse):
+            return encode_user_trd_mod_cxl_status_change(message)
+        if isinstance(message, UserAddrUnlockRequest):
+            return encode_user_addr_unlock_request(message)
+        if isinstance(message, UserAddrUnlockConfirmMessage):
+            return encode_user_addr_unlock_confirm(message)
         if isinstance(message, _HEADER_ONLY_MODELS):
             return _encode_header_only(message)
         raise ValueError(f"unsupported message type: {type(message).__name__}")
@@ -2346,6 +2670,26 @@ class NNFCodec:
             return header, _decode_update_ldb_record(raw, header)
         if model is TraderInteractiveMessage:
             return header, decode_trader_interactive(raw, header)
+        if model is BranchOrderValueLimitUpdateMessage:
+            return header, decode_branch_order_value_limit_update(raw, header)
+        if model is UserOrderValueLimitUpdateMessage:
+            return header, decode_user_order_value_limit_update(raw, header)
+        if model is NormalOrderLimitUpdateMessage:
+            return header, decode_normal_order_limit_update(raw, header)
+        if model is ResetUserPasswordMessage:
+            return header, decode_reset_user_password(raw, header)
+        if model is ColUserStatusChangeRequest:
+            return header, decode_col_user_status_change_request(raw, header)
+        if model is ColUserStatusChangeResponse:
+            return header, decode_col_user_status_change_response(raw, header)
+        if model is UserTrdModCxlStatusChangeRequest:
+            return header, decode_user_trd_mod_cxl_status_change_request(raw, header)
+        if model is UserTrdModCxlStatusChangeResponse:
+            return header, decode_user_trd_mod_cxl_status_change_response(raw, header)
+        if model is UserAddrUnlockRequest:
+            return header, decode_user_addr_unlock_request(raw, header)
+        if model is UserAddrUnlockConfirmMessage:
+            return header, decode_user_addr_unlock_confirm(raw, header)
         if issubclass(model, _HEADER_ONLY_MODELS):
             return header, _decode_header_only(raw, header, model)
         raise ValueError(

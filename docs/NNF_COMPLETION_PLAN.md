@@ -107,18 +107,18 @@ Ground truth: `/tmp/opencode/nnf_protocol.txt` (extracted from
 
 - [ ] Verify `MS_BCAST_CONT_MESSAGE` (5294) doubles as DR-45 outage message.
 
-### Chapter 13 — CM-BM functionalities (missing)
+### Chapter 13 — CM-BM functionalities (partial)
 
-- [ ] Branch order value limit update (5716/5717).
-- [ ] User order value limit update (5730/5731).
-- [ ] Normal order limit update (5732/5733).
-- [ ] Spread order limit update (5771/5772).
-- [ ] Reset userid (5738/5739).
-- [ ] Reset password (5740/5741).
-- [ ] Cancel-on-logout (COL) status (5744/5745).
-- [ ] Trade-modification status (5752/5753), trade-cancellation status (5754/5755).
-- [ ] Unlock user (5427/5428, 5483/5484).
-- [ ] Member-level and user-level kill switch.
+- [x] Branch order value limit update (5716/5717).
+- [x] User order value limit update (5730/5731).
+- [x] Normal order limit update (5732/5733).
+- [x] Spread order limit update (5771/5772).
+- [ ] Reset userid (5584/5585).
+- [x] Reset password (5740/5741).
+- [x] Cancel-on-logout (COL) status (5744/5745).
+- [x] Trade-modification status (5738/5739) (also covers trade-cancellation status via AlphaChar).
+- [x] Unlock user (5427/5428, 5483/5484).
+- [ ] Member-level and user-level kill switch (request only; response modelled via 2062).
 
 ### Chapter 14/15 — Give-up / Immediate ack (missing)
 
@@ -135,8 +135,9 @@ Ground truth: `/tmp/opencode/nnf_protocol.txt` (extracted from
   market status 6511/6521/6531/6571, 6501, 5294/5295 — wired into `market_data/nnf.py`.
   *committed*. Remaining: 7325/7326, 7206, 6013, market watch 7201/17201, indices
   7203/7204, spread MBP 7211, OI 7130, limit protection 7220, reference price 7338.
-- **Phase E** — Ch 13 CM-BM: 5716/5717, 5730/5731, 5732/5733, 5771/5772, 5738/5739,
-  5740/5741, 5744/5745, 5752/5753, 5754/5755, 5427/5428, 5483/5484, kill switches.
+- [x] **Phase E** — Ch 13 CM-BM: 5716/5717, 5730/5731, 5732/5733, 5771/5772, 5740/5741,
+  5744/5745, 5738/5739, 5427/5428/5483/5484.  *committed*. Remaining: reset userid
+  5584/5585.
 - **Phase F** — Ch 5/6 spread + 2L/3L: MS_SPD_OE_REQUEST family + 7211 + spread master.
 - **Phase G** — Ch 7/8/10/14/15: freeze, OI/violation, bhavcopy (1833 family), encryption
   pluggable transform, give-up, immediate ack.
