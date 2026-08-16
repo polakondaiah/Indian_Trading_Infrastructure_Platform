@@ -61,6 +61,39 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
             await shutdown_nnf_resources(active)
 
 
+def _gateway_status(ctx: AppContext) -> dict:
+    """Report the active gateway backend and session state."""
+    session = ctx.extra.get("nnf_session_manager")
+    adapter = ctx.extra.get("nnf_adapter")
+    backend = settings.gateway_backend
+    connected = False
+    session_active = None
+    if session is not None and hasattr(session, "active_gateway"):
+        gateway = session.active_gateway
+        connected = gateway is not None
+        session_active = bool(getattr(gateway, "session_active", False)) if gateway else False
+    elif adapter is not None:
+        connected = bool(getattr(adapter, "connected", False))
+    else:
+        connected = backend in ("paper", "nnf_loopback", "nnf_router")
+    return {
+        "backend": backend,
+        "connected": connected,
+        "session_active": session_active,
+    }
+
+
+def _market_status(ctx: AppContext) -> dict:
+    provider = ctx.extra.get("market_data")
+    if provider is None:
+        return {"ready": None, "symbols": []}
+    instruments = getattr(provider, "instruments", None)
+    if instruments is None:
+        return {"ready": None, "symbols": []}
+    symbols = [i.symbol for i in instruments]
+    return {"ready": bool(symbols), "symbols": symbols}
+
+
 def create_app() -> FastAPI:
     app = FastAPI(
         title=settings.app_name,
@@ -72,7 +105,28 @@ def create_app() -> FastAPI:
 
     @app.get("/health")
     async def health() -> dict:
-        return {"status": "ok"}
+        try:
+            ctx = get_context()
+        except RuntimeError:
+            return {"status": "ok", "context": "uninitialised"}
+
+        gateway = _gateway_status(ctx)
+        market = _market_status(ctx)
+        status = (
+            "ok"
+            if gateway.get("connected", False)
+            and market.get("ready") is not False
+            else "degraded"
+        )
+        return {
+            "status": status,
+            "gateway_backend": gateway.get("backend"),
+            "gateway_connected": gateway.get("connected"),
+            "session_active": gateway.get("session_active"),
+            "market_data_ready": market.get("ready"),
+            "market_symbols": market.get("symbols"),
+            "open_orders": len(ctx.oms.list_orders()),
+        }
 
     return app
 

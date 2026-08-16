@@ -50,8 +50,13 @@ class ExecutionEngine:
         self._market_data = market_data
         self._executions: dict[str, ExecutionStateModel] = {}
 
-    async def start(self, request: ExecutionRequest) -> ExecutionStateModel:
-        algorithm = await self._prepare_algorithm(request)
+    async def start(
+        self,
+        request: ExecutionRequest,
+        algorithm: ExecutionAlgorithm | None = None,
+    ) -> ExecutionStateModel:
+        selected = algorithm if algorithm is not None else self._algorithm
+        algorithm = await self._prepare_algorithm(request, selected)
         plan = algorithm.plan(request)
         state = ExecutionStateModel(
             execution_id=request.execution_id,
@@ -79,19 +84,23 @@ class ExecutionEngine:
         self._notify(state)
         return state
 
-    async def _prepare_algorithm(self, request: ExecutionRequest) -> ExecutionAlgorithm:
+    async def _prepare_algorithm(
+        self,
+        request: ExecutionRequest,
+        algorithm: ExecutionAlgorithm,
+    ) -> ExecutionAlgorithm:
         """Inject observed volume into a POV algorithm when available."""
-        if not isinstance(self._algorithm, ParticipationExecution):
-            return self._algorithm
+        if not isinstance(algorithm, ParticipationExecution):
+            return algorithm
         if self._market_data is None:
-            return self._algorithm
+            return algorithm
         volume = await self._market_data.get_volume(request.instrument)
         if volume > 0:
             return ParticipationExecution(
                 participation_rate=request.participation_rate,
                 observed_volume=volume,
             )
-        return self._algorithm
+        return algorithm
 
     async def _dispatch_slices(
         self,
@@ -145,6 +154,14 @@ class ExecutionEngine:
             return self._executions[execution_id]
         except KeyError:
             raise ExecutionNotFoundError(execution_id) from None
+
+    def list_executions(self) -> list[ExecutionStateModel]:
+        """Return all tracked executions, most recent first."""
+        return sorted(
+            self._executions.values(),
+            key=lambda state: state.start_time,
+            reverse=True,
+        )
 
     def _notify(self, state: ExecutionStateModel) -> None:
         if self._on_state_change is not None:

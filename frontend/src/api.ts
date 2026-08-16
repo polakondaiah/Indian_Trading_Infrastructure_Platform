@@ -2,9 +2,12 @@ import type {
   CreateExecutionRequest,
   CreateOrderResponse,
   ExecutionState,
+  Health,
   MarketSnapshot,
+  Metrics,
   Order,
   OrderRequest,
+  Portfolio,
   Position,
 } from "./types";
 
@@ -23,6 +26,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  health: () =>
+    fetch("/health").then((resp) => resp.json() as Promise<Health>),
   createOrder: (order: OrderRequest) =>
     request<CreateOrderResponse>("/orders", {
       method: "POST",
@@ -31,6 +36,8 @@ export const api = {
   listOrders: () => request<Order[]>("/orders"),
   listPositions: () => request<Position[]>("/positions"),
   listTrades: () => request<unknown[]>("/trades"),
+  portfolio: () => request<Portfolio>("/portfolio"),
+  metrics: () => request<Metrics>("/metrics"),
   marketSnapshot: (symbol: string) =>
     request<MarketSnapshot>(`/market-data/${symbol}/snapshot`),
   marketQuote: (symbol: string) =>
@@ -42,4 +49,5 @@ export const api = {
     }),
   getExecution: (executionId: string) =>
     request<ExecutionState>(`/executions/${executionId}`),
+  listExecutions: () => request<ExecutionState[]>("/executions"),
 };

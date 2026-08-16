@@ -118,3 +118,35 @@ export interface MarketDataTopic {
   symbol: string;
   snapshot: MarketSnapshot;
 }
+
+export interface Health {
+  status: string;
+  context?: string;
+  gateway_backend?: string;
+  gateway_connected?: boolean;
+  session_active?: boolean | null;
+  market_data_ready?: boolean | null;
+  market_symbols?: string[];
+  open_orders?: number | null;
+}
+
+export interface Portfolio {
+  account_id: string | null;
+  positions: Position[];
+  total_unrealized_pnl: string;
+  total_realized_pnl: string;
+  position_count: number;
+}
+
+export interface Metrics {
+  total_orders: number;
+  open_orders: number;
+  filled_orders: number;
+  rejected_orders: number;
+  cancelled_orders: number;
+  filled_quantity: number;
+  trades: number;
+  traded_notional: string;
+  executions: number;
+  status_breakdown: Record<string, number>;
+}

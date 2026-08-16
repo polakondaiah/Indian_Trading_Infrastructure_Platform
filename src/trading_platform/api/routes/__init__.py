@@ -97,10 +97,10 @@ async def list_trades(ctx: ContextDep, order_id: str | None = None) -> list[dict
 @router.post("/executions")
 async def create_execution(request: ExecutionRequest, ctx: ContextDep) -> dict:
     from trading_platform.execution.algorithms import build_algorithm
-    from trading_platform.execution.services import ExecutionEngine
 
-    engine = ExecutionEngine(ctx.oms, build_algorithm(request.algorithm))
-    state = await engine.start(request)
+    state = await ctx.execution_engine.start(
+        request, algorithm=build_algorithm(request.algorithm)
+    )
     return {
         "execution_id": state.execution_id,
         "status": state.status.value,
@@ -108,6 +108,22 @@ async def create_execution(request: ExecutionRequest, ctx: ContextDep) -> dict:
         "remaining_quantity": state.remaining_quantity,
         "target_quantity": state.target_quantity,
     }
+
+
+@router.get("/executions")
+async def list_executions(ctx: ContextDep) -> list[dict]:
+    return [
+        {
+            "execution_id": state.execution_id,
+            "status": state.status.value,
+            "target_quantity": state.target_quantity,
+            "executed_quantity": state.executed_quantity,
+            "remaining_quantity": state.remaining_quantity,
+            "start_time": state.start_time.isoformat(),
+            "end_time": state.end_time.isoformat() if state.end_time else None,
+        }
+        for state in ctx.execution_engine.list_executions()
+    ]
 
 
 @router.get("/executions/{execution_id}")
@@ -124,6 +140,64 @@ async def get_execution(execution_id: str, ctx: ContextDep) -> dict:
         "executed_quantity": state.executed_quantity,
         "remaining_quantity": state.remaining_quantity,
         "target_quantity": state.target_quantity,
+    }
+
+
+# -------------------------------------------------------------- observability
+
+
+@router.get("/portfolio")
+async def get_portfolio(ctx: ContextDep) -> dict:
+    positions = ctx.position_engine.store().all()
+    total_unrealized = sum(p.unrealized_pnl for p in positions)
+    total_realized = sum(p.realized_pnl for p in positions)
+    return {
+        "account_id": positions[0].account_id if positions else None,
+        "positions": [_serialize_position(p) for p in positions],
+        "total_unrealized_pnl": str(total_unrealized),
+        "total_realized_pnl": str(total_realized),
+        "position_count": len(positions),
+    }
+
+
+@router.get("/metrics")
+async def get_metrics(ctx: ContextDep) -> dict:
+    """Operational metrics: order pipeline, fills, trades and executions."""
+    orders = ctx.oms.list_orders()
+    trades = ctx.oms.list_trades()
+    from trading_platform.domain.enums import OrderStatus
+
+    by_status = {status.value: 0 for status in OrderStatus}
+    for order in orders:
+        by_status[order.status.value] = by_status.get(order.status.value, 0) + 1
+
+    open_orders = [
+        o
+        for o in orders
+        if o.status
+        in (
+            OrderStatus.VALIDATED,
+            OrderStatus.PENDING_SEND,
+            OrderStatus.SENT,
+            OrderStatus.ACKNOWLEDGED,
+            OrderStatus.PARTIALLY_FILLED,
+        )
+    ]
+    filled_quantity = sum(o.filled_quantity for o in orders)
+    traded_notional = sum(t.price * t.quantity for t in trades)
+    executions = ctx.execution_engine.list_executions()
+
+    return {
+        "total_orders": len(orders),
+        "open_orders": len(open_orders),
+        "filled_orders": by_status.get("FILLED", 0),
+        "rejected_orders": by_status.get("REJECTED", 0),
+        "cancelled_orders": by_status.get("CANCELLED", 0),
+        "filled_quantity": filled_quantity,
+        "trades": len(trades),
+        "traded_notional": str(traded_notional),
+        "executions": len(executions),
+        "status_breakdown": {k: v for k, v in by_status.items() if v},
     }
 
 

@@ -5,6 +5,15 @@ interface Props {
 }
 
 export default function Positions({ positions }: Props) {
+  const totalUnrealized = positions.reduce(
+    (sum, p) => sum + Number(p.unrealized_pnl),
+    0,
+  );
+  const totalRealized = positions.reduce(
+    (sum, p) => sum + Number(p.realized_pnl),
+    0,
+  );
+
   return (
     <div>
       <h2>Positions</h2>
@@ -42,6 +51,18 @@ export default function Positions({ positions }: Props) {
               </tr>
             );
           })}
+          {positions.length > 0 && (
+            <tr className="total-row">
+              <td>Total</td>
+              <td />
+              <td />
+              <td />
+              <td className={totalUnrealized >= 0 ? "positive" : "negative"}>
+                {totalUnrealized.toFixed(2)}
+              </td>
+              <td>{totalRealized.toFixed(2)}</td>
+            </tr>
+          )}
         </tbody>
       </table>
     </div>
