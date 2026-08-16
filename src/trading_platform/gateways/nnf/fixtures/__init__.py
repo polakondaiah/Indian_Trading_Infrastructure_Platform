@@ -19,6 +19,7 @@ from trading_platform.gateways.nnf.protocol.messages import (
     TRIMMED_ORDER_CONFIRMATION_TR,
     TRIMMED_ORDER_MOD_IN_TR,
     TRIMMED_TRADE_CONFIRMATION_TR,
+    BatchOrderCancelMessage,
     BcastMboMbpMessage,
     BcastOnlyMbpMessage,
     BcastTickerMessage,
@@ -32,6 +33,7 @@ from trading_platform.gateways.nnf.protocol.messages import (
     GrRequestMessage,
     GrResponseMessage,
     HeartbeatMessage,
+    KillSwitchMessage,
     MarketStatus,
     MboInfo,
     MbpInfo,
@@ -504,6 +506,30 @@ def build_update_ldb_trailer() -> UpdateLdbTrailerMessage:
     )
 
 
+def build_batch_order_cancel() -> BatchOrderCancelMessage:
+    """A synthetic batch order cancellation (9002, MS_OE_REQUEST layout)."""
+    return BatchOrderCancelMessage(
+        header=MESSAGE_HEADER(
+            transaction_code=9002,
+            message_length=316,
+        ),
+        trader_id=7,
+        token_no=-1,
+    )
+
+
+def build_kill_switch() -> KillSwitchMessage:
+    """A synthetic kill switch request (2062, MS_OE_REQUEST layout)."""
+    return KillSwitchMessage(
+        header=MESSAGE_HEADER(
+            transaction_code=2062,
+            message_length=316,
+        ),
+        trader_id=0,
+        token_no=-1,
+    )
+
+
 #: Canonical encoded fixtures keyed by a descriptive name.
 NNF_FIXTURES: dict[str, bytes] = {
     "signon_request": encode(build_signon_request()),
@@ -535,6 +561,8 @@ NNF_FIXTURES: dict[str, bytes] = {
     "update_ldb_header": encode(build_update_ldb_header()),
     "update_ldb_data_record": encode(build_update_ldb_data_record()),
     "update_ldb_trailer": encode(build_update_ldb_trailer()),
+    "batch_order_cancel": encode(build_batch_order_cancel()),
+    "kill_switch": encode(build_kill_switch()),
 }
 
 

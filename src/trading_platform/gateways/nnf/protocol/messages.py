@@ -265,6 +265,27 @@ class OrderErrorMessage(OrderEntryMessage):
     transaction_code: ClassVar[int] = 2231
 
 
+class BatchOrderCancelMessage(OrderEntryMessage):
+    """Batch order cancellation (BATCH_ORDER_CANCEL 9002).
+
+    Uses the MS_OE_REQUEST layout (316 bytes) with the cancellation time in
+    LastModifiedTime (spec Chapter 4, Batch Order Cancellation).
+    """
+
+    transaction_code: ClassVar[int] = 9002
+
+
+class KillSwitchMessage(OrderEntryMessage):
+    """Kill switch request (KILL_SWITCH_IN 2062).
+
+    Uses the MS_OE_REQUEST layout (316 bytes). TraderId 0 signals a member
+    level kill switch; a valid token targets one contract; -1 cancels all
+    (spec Chapter 4 / Chapter 13).
+    """
+
+    transaction_code: ClassVar[int] = 2062
+
+
 # ---------------------------------------------------------------------------
 # MS_TRADE_CONFIRM (spec Table 37, 296 bytes, transcode 2222)
 # ---------------------------------------------------------------------------
@@ -1280,11 +1301,14 @@ SUPPORTED_TRANSCODES: dict[int, type[BaseModel]] = {
     2286: TradeCancellationRejectMessage,
     2287: TradeModificationConfirmationMessage,
     2288: TradeModificationRejectMessage,
-    # Trade modification / cancellation (MS_TRADE_INQ_DATA)
-    2223: TradeErrorResponseMessage,
-    5440: TradeCancellationRequestMessage,
-    5441: TradeCancellationOutMessage,
-    5445: TradeInquiryMessage,
+     # Trade modification / cancellation (MS_TRADE_INQ_DATA)
+     2223: TradeErrorResponseMessage,
+     5440: TradeCancellationRequestMessage,
+     5441: TradeCancellationOutMessage,
+     5445: TradeInquiryMessage,
+     # Chapter 4 batch cancel and kill switch (both MS_OE_REQUEST layout)
+     9002: BatchOrderCancelMessage,
+     2062: KillSwitchMessage,
     # Message download
     7000: MessageDownloadRequest,
     7011: DownloadHeaderMessage,

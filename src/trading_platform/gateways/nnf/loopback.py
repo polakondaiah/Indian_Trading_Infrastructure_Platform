@@ -78,6 +78,7 @@ from trading_platform.gateways.nnf.protocol.messages import (
     OrderCancellationConfirmationMessage,
     OrderCancellationRejectMessage,
     OrderConfirmationMessage,
+    OrderEntryMessage,
     OrderErrorMessage,
     OrderModificationConfirmationMessage,
     OrderModificationRejectMessage,
@@ -158,6 +159,7 @@ class _OrderState:
     client_ref: int = 0
     fill_number: int = 0
     filled_volume: int = 0
+    trader_id: int = 0
 
 
 @dataclass
@@ -374,6 +376,10 @@ class FakeExchangeServer:
             return self._exchange_portfolio_response()
         if transcode == 7300:
             return self._update_local_database_response()
+        if transcode == 9002:
+            return self._batch_cancel_response(message)
+        if transcode == 2062:
+            return self._kill_switch_response(message)
         if not signed_on:
             return None
         if transcode == 2000:
@@ -571,6 +577,78 @@ class FakeExchangeServer:
             reserved="",
         )
 
+    def _batch_cancel_response(self, message: object) -> object | None:
+        """Cancel every tracked order for the requested user/contract.
+
+        BATCH_ORDER_CANCEL (9002) uses the MS_OE_REQUEST layout: token_no -1
+        cancels all orders, a specific token cancels only that contract, and
+        trader_id scopes the user (spec Chapter 4). Cancelling nothing still
+        succeeds per the spec; the confirmation only carries order data when
+        a matching order exists.
+        """
+        request = (
+            message
+            if isinstance(message, OrderEntryMessage)
+            else OrderEntryMessage(header=MESSAGE_HEADER(transaction_code=9002))
+        )
+        token_no = getattr(request, "token_no", -1)
+        trader_id = getattr(request, "trader_id", 0)
+        for state in list(self._orders.values()):
+            if state.cancelled:
+                continue
+            if token_no != -1 and state.token_no != token_no:
+                continue
+            if trader_id and getattr(state, "trader_id", 0) and state.trader_id != trader_id:
+                continue
+            state.cancelled = True
+        # A single confirmation reporting the (empty) batch result.
+        return OrderCancellationConfirmationMessage(
+            header=MESSAGE_HEADER(
+                transaction_code=2075,
+                message_length=316,
+                error_code=0,
+            ),
+            order_number=0,
+            token_no=token_no,
+            price=0,
+            volume=0,
+            total_volume_remaining=0,
+        )
+
+    def _kill_switch_response(self, message: object) -> object | None:
+        """Cancel all orders for a kill switch (2062), echoing the request.
+
+        Kill switch uses the MS_OE_REQUEST layout: trader_id 0 is a member
+        level kill switch and token -1 cancels every contract. The loopback
+        cancels all matching outstanding orders and returns an order-error
+        (2231) with a zero error code as the kill-switch error response, per
+        spec Chapter 4/13.
+        """
+        request = (
+            message
+            if isinstance(message, OrderEntryMessage)
+            else OrderEntryMessage(header=MESSAGE_HEADER(transaction_code=2062))
+        )
+        token_no = getattr(request, "token_no", -1)
+        trader_id = getattr(request, "trader_id", 0)
+        for state in list(self._orders.values()):
+            if state.cancelled:
+                continue
+            if token_no != -1 and state.token_no != token_no:
+                continue
+            if trader_id and getattr(state, "trader_id", 0) and state.trader_id != trader_id:
+                continue
+            state.cancelled = True
+        return OrderErrorMessage(
+            header=MESSAGE_HEADER(
+                transaction_code=2231,
+                message_length=316,
+                error_code=0,
+            ),
+            order_number=0,
+            reason_code=0,
+        )
+
     def _order_entry_response(self, message: object) -> object:
         if self.reject_order_entries:
             return OrderErrorMessage(
@@ -591,6 +669,7 @@ class FakeExchangeServer:
             volume=getattr(message, "volume", 0),
             remaining=getattr(message, "volume", 0),
             client_ref=order_number,
+            trader_id=getattr(message, "trader_id", 0),
         )
         return OrderConfirmationMessage(
             header=MESSAGE_HEADER(
@@ -671,6 +750,7 @@ class FakeExchangeServer:
             volume=request.volume,
             remaining=request.volume,
             client_ref=order_number,
+            trader_id=request.trader_id,
         )
         return TrimmedOrderResponseMessage(
             transaction_code=TRIMMED_ORDER_CONFIRMATION_TR,
