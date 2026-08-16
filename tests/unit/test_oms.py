@@ -98,6 +98,59 @@ class TestCreateOrder:
         assert order.status == OrderStatus.REJECTED
         assert response.message != ""
 
+
+class TestStatefulRiskLimits:
+    async def test_open_orders_limit_counts_live_orders(self) -> None:
+        limits = {"acct-1": RiskLimit(account_id="acct-1", max_open_orders=1)}
+        oms, _, _ = build_oms(risk_limits=limits)
+        first = await oms.create_order(make_request(client_order_id="co-1"))
+        assert first.accepted is True
+        # The first order is still VALIDATED/open, so a second must be rejected.
+        second = await oms.create_order(make_request(client_order_id="co-2"))
+        assert second.accepted is False
+        assert oms.get_order(second.order_id).status == OrderStatus.REJECTED
+
+    async def test_filled_orders_no_longer_count_as_open(self) -> None:
+        limits = {"acct-1": RiskLimit(account_id="acct-1", max_open_orders=1)}
+        oms, _, _ = build_oms(risk_limits=limits)
+        first = await oms.create_order(make_request(client_order_id="co-1"))
+        await oms.send_order(first.order_id)
+        # Fill the first order so it leaves the open set.
+        order = oms.get_order(first.order_id)
+        await oms.on_execution(
+            Execution(
+                execution_id="ex-1",
+                order_id=order.client_order_id,
+                side=Side.BUY,
+                quantity=100,
+                price=Decimal("120"),
+            )
+        )
+        second = await oms.create_order(make_request(client_order_id="co-2"))
+        assert second.accepted is True
+
+    async def test_daily_traded_notional_limit_applies(self) -> None:
+        limits = {
+            "acct-1": RiskLimit(
+                account_id="acct-1", max_daily_traded_notional=Decimal("1000")
+            )
+        }
+        oms, _, _ = build_oms(risk_limits=limits, market_price="120")
+        # Notional = 120 * 100 = 12000 > 1000.
+        response = await oms.create_order(
+            make_request(order_type=OrderType.LIMIT, price=Decimal("120"))
+        )
+        assert response.accepted is False
+        assert oms.get_order(response.order_id).status == OrderStatus.REJECTED
+
+    async def test_default_risk_limit_applied_to_any_account(self) -> None:
+        default = RiskLimit(account_id="default", max_order_quantity=10)
+        oms, _, _ = build_oms()
+        oms._default_risk_limit = default
+        response = await oms.create_order(make_request(quantity=100))
+        assert response.accepted is False
+        assert oms.get_order(response.order_id).status == OrderStatus.REJECTED
+
     async def test_order_events_are_append_only(self) -> None:
         oms, _, _ = build_oms()
         response = await oms.create_order(make_request())

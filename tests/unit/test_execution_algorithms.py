@@ -13,10 +13,12 @@ from trading_platform.domain.enums import (
 )
 from trading_platform.domain.models import ExecutionRequest, Instrument
 from trading_platform.execution.algorithms import (
+    IcebergExecution,
     ImmediateExecution,
     ParticipationExecution,
     PlanningError,
     TWAPExecution,
+    VWAPExecution,
     build_algorithm,
 )
 
@@ -185,7 +187,146 @@ class TestBuildAlgorithm:
     def test_build_twap(self) -> None:
         assert isinstance(build_algorithm(ExecutionAlgorithmType.TWAP), TWAPExecution)
 
+    def test_build_vwap(self) -> None:
+        assert isinstance(build_algorithm(ExecutionAlgorithmType.VWAP), VWAPExecution)
+
     def test_build_pov_with_rate(self) -> None:
         algo = build_algorithm(ExecutionAlgorithmType.POV, participation_rate=Decimal("0.1"))
         assert isinstance(algo, ParticipationExecution)
         assert algo._participation_rate == Decimal("0.1")
+
+    def test_build_iceberg(self) -> None:
+        assert isinstance(
+            build_algorithm(ExecutionAlgorithmType.ICEBERG), IcebergExecution
+        )
+
+
+class TestVWAP:
+    def test_slice_count_splits_by_volume_weights(self) -> None:
+        plan = VWAPExecution().plan(
+            make_request(
+                ExecutionAlgorithmType.VWAP,
+                target_quantity=100,
+                slice_count=5,
+            )
+        )
+        assert len(plan.slices) == 5
+        # U-shaped weights for 5 slices: [5, 4, 3, 4, 5] (total 21).
+        assert [s.quantity for s in plan.slices] == [24, 19, 14, 19, 24]
+        assert sum(s.quantity for s in plan.slices) == 100
+
+    def test_derives_slice_count_from_duration(self) -> None:
+        plan = VWAPExecution().plan(
+            make_request(
+                ExecutionAlgorithmType.VWAP,
+                target_quantity=100,
+                duration_seconds=4,
+            )
+        )
+        assert len(plan.slices) == 4
+        assert sum(s.quantity for s in plan.slices) == 100
+
+    def test_slices_are_sequential(self) -> None:
+        plan = VWAPExecution().plan(
+            make_request(
+                ExecutionAlgorithmType.VWAP,
+                target_quantity=100,
+                slice_count=5,
+            )
+        )
+        assert [s.sequence for s in plan.slices] == [1, 2, 3, 4, 5]
+
+    def test_mid_day_slices_are_lighter(self) -> None:
+        plan = VWAPExecution().plan(
+            make_request(
+                ExecutionAlgorithmType.VWAP,
+                target_quantity=100,
+                slice_count=7,
+            )
+        )
+        quantities = [s.quantity for s in plan.slices]
+        # U-shape: the middle slice is the lightest.
+        assert quantities[3] == min(quantities)
+
+    def test_requires_slice_count_or_duration(self) -> None:
+        with pytest.raises(PlanningError):
+            VWAPExecution().plan(
+                make_request(ExecutionAlgorithmType.VWAP, slice_count=None, duration_seconds=None)
+            )
+
+    def test_zero_slice_count_raises(self) -> None:
+        with pytest.raises(PlanningError):
+            VWAPExecution().plan(
+                make_request(ExecutionAlgorithmType.VWAP, slice_count=0)
+            )
+
+    def test_plan_sums_exactly_to_target(self) -> None:
+        for target in (1, 7, 100, 1000):
+            plan = VWAPExecution().plan(
+                make_request(
+                    ExecutionAlgorithmType.VWAP,
+                    target_quantity=target,
+                    slice_count=10,
+                )
+            )
+            assert sum(s.quantity for s in plan.slices) == target
+
+
+class TestIceberg:
+    def test_slices_capped_at_display_quantity(self) -> None:
+        plan = IcebergExecution().plan(
+            make_request(
+                ExecutionAlgorithmType.ICEBERG,
+                target_quantity=100,
+                display_quantity=20,
+            )
+        )
+        assert len(plan.slices) == 5
+        assert [s.quantity for s in plan.slices] == [20] * 5
+
+    def test_final_slice_carries_remainder(self) -> None:
+        plan = IcebergExecution().plan(
+            make_request(
+                ExecutionAlgorithmType.ICEBERG,
+                target_quantity=100,
+                display_quantity=30,
+            )
+        )
+        assert len(plan.slices) == 4
+        assert [s.quantity for s in plan.slices] == [30, 30, 30, 10]
+
+    def test_slices_are_sequential(self) -> None:
+        plan = IcebergExecution().plan(
+            make_request(
+                ExecutionAlgorithmType.ICEBERG,
+                target_quantity=100,
+                display_quantity=25,
+            )
+        )
+        assert [s.sequence for s in plan.slices] == [1, 2, 3, 4]
+
+    def test_requires_display_quantity(self) -> None:
+        with pytest.raises(PlanningError):
+            IcebergExecution().plan(
+                make_request(ExecutionAlgorithmType.ICEBERG, display_quantity=None)
+            )
+
+    def test_display_quantity_must_be_smaller_than_target(self) -> None:
+        with pytest.raises(PlanningError):
+            IcebergExecution().plan(
+                make_request(
+                    ExecutionAlgorithmType.ICEBERG,
+                    target_quantity=50,
+                    display_quantity=50,
+                )
+            )
+
+    def test_plan_sums_exactly_to_target(self) -> None:
+        plan = IcebergExecution().plan(
+            make_request(
+                ExecutionAlgorithmType.ICEBERG,
+                target_quantity=99,
+                display_quantity=10,
+            )
+        )
+        assert sum(s.quantity for s in plan.slices) == 99

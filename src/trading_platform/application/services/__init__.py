@@ -57,7 +57,7 @@ from trading_platform.oms.repositories import (
     SQLAlchemyTradeRepository,
     TradeRepository,
 )
-from trading_platform.oms.risk import RiskEngine
+from trading_platform.oms.risk import RiskEngine, RiskLimit
 from trading_platform.oms.services import OMS
 from trading_platform.positions import PositionEngine
 
@@ -141,6 +141,7 @@ def _compose_app_context(
         gateway=gateway,
         event_bus=event_bus,
         position_engine=position_engine,
+        default_risk_limit=_default_risk_limit(settings),
     )
     wire_execution(oms)
 
@@ -404,3 +405,28 @@ async def _teardown_partial(
             await transport.close()
     with contextlib.suppress(Exception):
         await server.close()
+
+
+def _default_risk_limit(settings: Settings) -> RiskLimit | None:
+    """Build the default per-account RiskLimit from configured settings.
+
+    Returns None when no risk setting is configured so the OMS falls back to
+    an unrestricted default for the account.
+    """
+    configured = {
+        settings.risk_max_order_quantity,
+        settings.risk_max_order_notional,
+        settings.risk_max_open_orders,
+        settings.risk_max_daily_traded_notional,
+        settings.risk_max_daily_loss,
+    }
+    if all(value is None for value in configured):
+        return None
+    return RiskLimit(
+        account_id="default",
+        max_order_quantity=settings.risk_max_order_quantity,
+        max_order_notional=settings.risk_max_order_notional,
+        max_open_orders=settings.risk_max_open_orders,
+        max_daily_traded_notional=settings.risk_max_daily_traded_notional,
+        max_daily_loss=settings.risk_max_daily_loss,
+    )

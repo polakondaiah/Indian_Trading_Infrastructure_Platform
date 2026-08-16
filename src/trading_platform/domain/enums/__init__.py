@@ -75,4 +75,6 @@ class ExecutionState(StrEnum):
 class ExecutionAlgorithmType(StrEnum):
     IMMEDIATE = "IMMEDIATE"
     TWAP = "TWAP"
+    VWAP = "VWAP"
     POV = "POV"
+    ICEBERG = "ICEBERG"

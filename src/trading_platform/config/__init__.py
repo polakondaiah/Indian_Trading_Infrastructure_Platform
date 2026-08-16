@@ -44,5 +44,14 @@ class Settings(BaseSettings):
     # Seconds between NNF heartbeats; also drives SessionManager liveness.
     nnf_heartbeat_interval_seconds: float = 1.0
 
+    # Default per-account pre-trade risk limits (applied to every account that
+    # has no explicit RiskLimit configured). None disables the corresponding
+    # check.
+    risk_max_order_quantity: int | None = None
+    risk_max_order_notional: Decimal | None = None
+    risk_max_open_orders: int | None = None
+    risk_max_daily_traded_notional: Decimal | None = None
+    risk_max_daily_loss: Decimal | None = None
+
 
 settings = Settings()

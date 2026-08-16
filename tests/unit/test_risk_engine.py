@@ -6,7 +6,11 @@ from trading_platform.domain.enums import Exchange, InstrumentType, OrderType, S
 from trading_platform.domain.models import Order, RiskLimit
 from trading_platform.oms.risk import (
     AllowedExchangesCheck,
+    MaxDailyLossCheck,
+    MaxDailyTradedNotionalCheck,
+    MaxOpenOrdersCheck,
     MaxOrderQuantityCheck,
+    RiskContext,
     RiskDecision,
     RiskEngine,
     TradingSessionCheck,
@@ -134,3 +138,105 @@ class TestCheckComposition:
     def test_decision_is_truthy_falsy(self) -> None:
         assert bool(RiskDecision(approved=True)) is True
         assert bool(RiskDecision(approved=False)) is False
+
+
+class TestMaxOpenOrders:
+    def test_no_limit_configured(self) -> None:
+        limits = RiskLimit(account_id="acct-1")
+        decision = MaxOpenOrdersCheck().evaluate(make_order(), limits)
+        assert decision.approved is True
+
+    def test_within_limit(self) -> None:
+        limits = RiskLimit(account_id="acct-1", max_open_orders=5)
+        context = RiskContext(open_order_count=3)
+        decision = MaxOpenOrdersCheck().evaluate_with_context(
+            make_order(), limits, context
+        )
+        assert decision.approved is True
+
+    def test_at_limit_is_rejected(self) -> None:
+        limits = RiskLimit(account_id="acct-1", max_open_orders=5)
+        context = RiskContext(open_order_count=5)
+        decision = MaxOpenOrdersCheck().evaluate_with_context(
+            make_order(), limits, context
+        )
+        assert decision.approved is False
+        assert decision.reason_code == "MAX_OPEN_ORDERS_EXCEEDED"
+
+    def test_empty_context_approves(self) -> None:
+        limits = RiskLimit(account_id="acct-1", max_open_orders=5)
+        assert MaxOpenOrdersCheck().evaluate(make_order(), limits).approved is True
+
+
+class TestMaxDailyTradedNotional:
+    def test_projects_this_order_notional(self) -> None:
+        limits = RiskLimit(
+            account_id="acct-1", max_daily_traded_notional=Decimal("10000")
+        )
+        context = RiskContext(daily_traded_notional=Decimal("9000"))
+        # 9000 + 100*100 = 19000 > 10000.
+        decision = MaxDailyTradedNotionalCheck().evaluate_with_context(
+            make_order(quantity=100, price=Decimal("100")), limits, context
+        )
+        assert decision.approved is False
+        assert decision.reason_code == "MAX_DAILY_TRADED_NOTIONAL_EXCEEDED"
+
+    def test_within_projected_notional(self) -> None:
+        limits = RiskLimit(
+            account_id="acct-1", max_daily_traded_notional=Decimal("10000")
+        )
+        context = RiskContext(daily_traded_notional=Decimal("5000"))
+        decision = MaxDailyTradedNotionalCheck().evaluate_with_context(
+            make_order(quantity=10, price=Decimal("100")), limits, context
+        )
+        assert decision.approved is True
+
+    def test_no_limit_configured(self) -> None:
+        limits = RiskLimit(account_id="acct-1")
+        assert MaxDailyTradedNotionalCheck().evaluate(make_order(), limits).approved is True
+
+
+class TestMaxDailyLoss:
+    def test_loss_within_limit(self) -> None:
+        limits = RiskLimit(account_id="acct-1", max_daily_loss=Decimal("1000"))
+        context = RiskContext(daily_realized_pnl=Decimal("-500"))
+        decision = MaxDailyLossCheck().evaluate_with_context(
+            make_order(), limits, context
+        )
+        assert decision.approved is True
+
+    def test_loss_exceeds_limit(self) -> None:
+        limits = RiskLimit(account_id="acct-1", max_daily_loss=Decimal("1000"))
+        context = RiskContext(daily_realized_pnl=Decimal("-1500"))
+        decision = MaxDailyLossCheck().evaluate_with_context(
+            make_order(), limits, context
+        )
+        assert decision.approved is False
+        assert decision.reason_code == "MAX_DAILY_LOSS_EXCEEDED"
+
+    def test_profit_is_fine(self) -> None:
+        limits = RiskLimit(account_id="acct-1", max_daily_loss=Decimal("1000"))
+        context = RiskContext(daily_realized_pnl=Decimal("2000"))
+        decision = MaxDailyLossCheck().evaluate_with_context(
+            make_order(), limits, context
+        )
+        assert decision.approved is True
+
+    def test_no_limit_configured(self) -> None:
+        limits = RiskLimit(account_id="acct-1")
+        assert MaxDailyLossCheck().evaluate(make_order(), limits).approved is True
+
+
+class TestRiskEngineContext:
+    def test_engine_passes_context_to_stateful_checks(self) -> None:
+        limits = RiskLimit(account_id="acct-1", max_open_orders=1)
+        engine = RiskEngine(checks=[MaxOpenOrdersCheck()])
+        context = RiskContext(open_order_count=2)
+        decision = engine.evaluate(make_order(), limits, context)
+        assert decision.approved is False
+        assert decision.reason_code == "MAX_OPEN_ORDERS_EXCEEDED"
+
+    def test_engine_without_context_uses_empty_snapshot(self) -> None:
+        limits = RiskLimit(account_id="acct-1", max_open_orders=1)
+        engine = RiskEngine(checks=[MaxOpenOrdersCheck()])
+        assert engine.evaluate(make_order(), limits).approved is True

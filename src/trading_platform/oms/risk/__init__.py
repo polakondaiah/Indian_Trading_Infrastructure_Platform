@@ -3,11 +3,18 @@
 The engine evaluates an order against a set of configurable checks and
 returns a structured :class:`RiskDecision`. Checks are composable and
 individually testable.
+
+Static checks (quantity, notional, instrument, exchange, session) need only
+the order and its account's :class:`RiskLimit`. Stateful checks (open-order
+count, daily traded notional, daily loss) additionally read a runtime
+:class:`RiskContext` snapshot so limits that depend on current book state can
+be enforced pre-trade.
 """
 
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from dataclasses import dataclass
 from decimal import Decimal
 from typing import Protocol
 
@@ -25,6 +32,18 @@ class RiskDecision(BaseModel):
         return self.approved
 
 
+@dataclass
+class RiskContext:
+    """Runtime snapshot of book state consumed by stateful risk checks."""
+
+    #: Number of non-terminal orders open for the account.
+    open_order_count: int = 0
+    #: Cumulative notional (price x quantity) traded by the account today.
+    daily_traded_notional: Decimal = Decimal("0")
+    #: Realized P&L for the account today (losses are negative).
+    daily_realized_pnl: Decimal = Decimal("0")
+
+
 class RiskCheck(ABC):
     """A single, independently testable pre-trade risk check."""
 
@@ -33,6 +52,25 @@ class RiskCheck(ABC):
     @abstractmethod
     def evaluate(self, order: Order, limits: RiskLimit) -> RiskDecision:
         raise NotImplementedError
+
+
+class ContextRiskCheck(RiskCheck):
+    """A risk check that also consumes runtime book state.
+
+    ``evaluate`` delegates to ``evaluate_with_context`` with an empty context
+    so stateful checks remain usable without an OMS snapshot.
+    """
+
+    name: str = "context_risk_check"
+
+    @abstractmethod
+    def evaluate_with_context(
+        self, order: Order, limits: RiskLimit, context: RiskContext
+    ) -> RiskDecision:
+        raise NotImplementedError
+
+    def evaluate(self, order: Order, limits: RiskLimit) -> RiskDecision:
+        return self.evaluate_with_context(order, limits, RiskContext())
 
 
 class RiskCheckProtocol(Protocol):
@@ -167,6 +205,70 @@ class TradingSessionCheck(RiskCheck):
         return RiskDecision(approved=True, message="session available")
 
 
+class MaxOpenOrdersCheck(ContextRiskCheck):
+    name = "MAX_OPEN_ORDERS"
+
+    def evaluate_with_context(
+        self, order: Order, limits: RiskLimit, context: RiskContext
+    ) -> RiskDecision:
+        if limits.max_open_orders is None:
+            return RiskDecision(approved=True, message="no limit configured")
+        if context.open_order_count >= limits.max_open_orders:
+            return RiskDecision(
+                approved=False,
+                reason_code="MAX_OPEN_ORDERS_EXCEEDED",
+                message=(
+                    f"Account {order.account_id} already has "
+                    f"{context.open_order_count} open orders (limit "
+                    f"{limits.max_open_orders})"
+                ),
+            )
+        return RiskDecision(approved=True, message="within open-order limit")
+
+
+class MaxDailyTradedNotionalCheck(ContextRiskCheck):
+    name = "MAX_DAILY_TRADED_NOTIONAL"
+
+    def evaluate_with_context(
+        self, order: Order, limits: RiskLimit, context: RiskContext
+    ) -> RiskDecision:
+        if limits.max_daily_traded_notional is None:
+            return RiskDecision(approved=True, message="no limit configured")
+        price = order.price or Decimal("0")
+        projected = context.daily_traded_notional + price * order.quantity
+        if projected > limits.max_daily_traded_notional:
+            return RiskDecision(
+                approved=False,
+                reason_code="MAX_DAILY_TRADED_NOTIONAL_EXCEEDED",
+                message=(
+                    f"Projected daily notional {projected} exceeds limit "
+                    f"{limits.max_daily_traded_notional}"
+                ),
+            )
+        return RiskDecision(approved=True, message="within daily notional limit")
+
+
+class MaxDailyLossCheck(ContextRiskCheck):
+    name = "MAX_DAILY_LOSS"
+
+    def evaluate_with_context(
+        self, order: Order, limits: RiskLimit, context: RiskContext
+    ) -> RiskDecision:
+        if limits.max_daily_loss is None:
+            return RiskDecision(approved=True, message="no limit configured")
+        if context.daily_realized_pnl < -limits.max_daily_loss:
+            return RiskDecision(
+                approved=False,
+                reason_code="MAX_DAILY_LOSS_EXCEEDED",
+                message=(
+                    f"Account {order.account_id} daily realized loss "
+                    f"{context.daily_realized_pnl} exceeds limit "
+                    f"{-limits.max_daily_loss}"
+                ),
+            )
+        return RiskDecision(approved=True, message="within daily loss limit")
+
+
 class RiskEngine:
     """Runs a configurable list of checks and aggregates their decisions."""
 
@@ -183,11 +285,23 @@ class RiskEngine:
             AllowedInstrumentsCheck(),
             AllowedExchangesCheck(),
             TradingSessionCheck(),
+            MaxOpenOrdersCheck(),
+            MaxDailyTradedNotionalCheck(),
+            MaxDailyLossCheck(),
         ]
 
-    def evaluate(self, order: Order, limits: RiskLimit) -> RiskDecision:
+    def evaluate(
+        self,
+        order: Order,
+        limits: RiskLimit,
+        context: RiskContext | None = None,
+    ) -> RiskDecision:
+        ctx = context or RiskContext()
         for check in self._checks:
-            decision = check.evaluate(order, limits)
+            if isinstance(check, ContextRiskCheck):
+                decision = check.evaluate_with_context(order, limits, ctx)
+            else:
+                decision = check.evaluate(order, limits)
             if not decision.approved:
                 return decision
         return RiskDecision(approved=True, message="all checks passed")

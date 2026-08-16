@@ -214,6 +214,12 @@ class RiskLimit(BaseModel):
     allowed_instruments: list[InstrumentType] = Field(default_factory=list)
     allowed_exchanges: list[Exchange] = Field(default_factory=list)
     trading_session_available: bool = True
+    #: Cap on concurrently open (non-terminal) orders for the account.
+    max_open_orders: int | None = None
+    #: Cap on the cumulative notional traded by the account today.
+    max_daily_traded_notional: Decimal | None = None
+    #: Cap on the account's realized daily loss (a positive number).
+    max_daily_loss: Decimal | None = None
 
 
 class ExecutionRequest(BaseModel):
@@ -231,6 +237,8 @@ class ExecutionRequest(BaseModel):
     duration_seconds: int | None = None
     slice_count: int | None = None
     participation_rate: Decimal | None = None
+    #: ICEBERG: max visible quantity of any single child slice.
+    display_quantity: int | None = None
     order_type: OrderType = OrderType.LIMIT
     limit_price: Decimal | None = None
     client_metadata: dict[str, str] = Field(default_factory=dict)

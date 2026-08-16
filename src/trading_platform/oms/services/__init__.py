@@ -32,7 +32,7 @@ from trading_platform.oms.repositories.base import (
     PositionRepository,
     TradeRepository,
 )
-from trading_platform.oms.risk import RiskDecision, RiskEngine, RiskLimit
+from trading_platform.oms.risk import RiskContext, RiskDecision, RiskEngine, RiskLimit
 from trading_platform.positions import PositionEngine
 
 
@@ -60,6 +60,7 @@ class OMS:
         event_bus: EventBus,
         position_engine: PositionEngine | None = None,
         risk_limits: dict[str, RiskLimit] | None = None,
+        default_risk_limit: RiskLimit | None = None,
     ) -> None:
         self._orders = orders
         self._order_events = order_events
@@ -71,12 +72,16 @@ class OMS:
         self._event_bus = event_bus
         self._position_engine = position_engine or PositionEngine(positions)
         self._risk_limits = risk_limits or {}
+        self._default_risk_limit = default_risk_limit
 
     # ---------------------------------------------------------------- orders
 
     async def create_order(self, request: OrderRequest) -> OrderResponse:
         """Ingest order intent: build order, run risk, persist, transition."""
         order = Order.from_request(request)
+        # Snapshot the book state before the new order is added so it does not
+        # count against its own open-order/notional limits.
+        risk_context = self._build_risk_context(request)
         self._orders.add(order)
         created = OrderEvent(
             event_type="OrderCreated",
@@ -88,8 +93,12 @@ class OMS:
         self._order_events.add(created)
         await self._publish(created)
 
-        limits = self._risk_limits.get(request.account_id, RiskLimit(account_id=request.account_id))
-        decision = self._risk_engine.evaluate(order, limits)
+        limits = self._risk_limits.get(
+            request.account_id,
+            self._default_risk_limit
+            or RiskLimit(account_id=request.account_id),
+        )
+        decision = self._risk_engine.evaluate(order, limits, risk_context)
         self._transition(order, "start_validation", {})
         self._persist(order)
 
@@ -252,6 +261,46 @@ class OMS:
         if order is None:
             raise OrderNotFoundError(order_id)
         return order
+
+    def _build_risk_context(self, request: OrderRequest) -> RiskContext:
+        """Snapshot the account's current book state for stateful risk checks."""
+        from datetime import UTC, datetime
+
+        account_id = request.account_id
+        terminal = {
+            OrderStatus.FILLED,
+            OrderStatus.CANCELLED,
+            OrderStatus.REJECTED,
+            OrderStatus.EXPIRED,
+        }
+        open_order_count = sum(
+            1
+            for order in self._orders.list()
+            if order.account_id == account_id and order.status not in terminal
+        )
+        today = datetime.now(UTC).date()
+        daily_traded_notional = sum(
+            (
+                Decimal(trade.price) * trade.quantity
+                for trade in self._trades.list()
+                if trade.account_id == account_id
+                and trade.executed_at.date() == today
+            ),
+            Decimal("0"),
+        )
+        daily_realized_pnl = sum(
+            (
+                position.realized_pnl
+                for position in self._positions.all()
+                if position.account_id == account_id
+            ),
+            Decimal("0"),
+        )
+        return RiskContext(
+            open_order_count=open_order_count,
+            daily_traded_notional=daily_traded_notional,
+            daily_realized_pnl=daily_realized_pnl,
+        )
 
     def _resolve_order(self, reference: str) -> Order:
         """Resolve an execution's order reference to an internal order.
