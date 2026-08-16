@@ -983,9 +983,177 @@ class BcastTickerMessage(BroadcastPacket):
 
 
 # ---------------------------------------------------------------------------
-# Chapter 11 direct interface: MS_GR_REQUEST (2400) / MS_GR_RESPONSE (2401)
+# Chapter 3 logon/download: system information (1600/1601)
 # ---------------------------------------------------------------------------
 
+
+class MarketStatus(BaseModel):
+    """ST_MARKET_STATUS / ST_EX_MARKET_STATUS / ST_PL_MARKET_STATUS (8 bytes).
+
+    Spec Tables 10/11/12: one SHORT per market type (Normal, Oddlot, Spot,
+    Auction).
+    """
+
+    model_config = ConfigDict(validate_assignment=True)
+
+    normal: int = 0
+    oddlot: int = 0
+    spot: int = 0
+    auction: int = 0
+
+
+class SystemInfoRequestMessage(MessagePacket):
+    """System information request (SYSTEM_INFORMATION_IN 1600, 44 bytes)."""
+
+    last_update_portfolio_time: int = 0
+
+    packet_length: ClassVar[int] = 44
+    transaction_code: ClassVar[int] = 1600
+
+
+class SystemInfoDataMessage(MessagePacket):
+    """System information response (SYSTEM_INFORMATION_OUT 1601, 106 bytes).
+
+    Carries the three market-status structures plus trading parameters such
+    as board-lot quantity, tick size, maximum GTC days and the risk-free
+    interest rate (spec Table 9).
+    """
+
+    market_status: MarketStatus = MarketStatus()
+    ex_market_status: MarketStatus = MarketStatus()
+    pl_market_status: MarketStatus = MarketStatus()
+    update_portfolio: str = ""
+    market_index: int = 0
+    default_settlement_normal: int = 0
+    default_settlement_spot: int = 0
+    default_settlement_auction: int = 0
+    competitor_period: int = 0
+    solicitor_period: int = 0
+    warning_percent: int = 0
+    volume_freeze_percent: int = 0
+    snap_quote_time: int = 0
+    board_lot_quantity: int = 0
+    tick_size: int = 0
+    maximum_gtc_days: int = 0
+    disclosed_quantity_percent_allowed: int = 0
+    risk_free_interest_rate: int = 0
+
+    packet_length: ClassVar[int] = 106
+    transaction_code: ClassVar[int] = 1601
+
+
+# ---------------------------------------------------------------------------
+# Chapter 3 logon/download: exchange-defined portfolio (1775/1776)
+# ---------------------------------------------------------------------------
+
+
+class PortfolioData(BaseModel):
+    """PORTFOLIO_DATA record within EXCH_PORTFOLIO_RESP (19 bytes).
+
+    Spec Table 23: Portfolio name (CHAR 10), Token (LONG), LastUpdateDtTime
+    (LONG), DeleteFlag (CHAR).
+    """
+
+    model_config = ConfigDict(validate_assignment=True)
+
+    portfolio: str = ""
+    token: int = 0
+    last_update_dt_time: int = 0
+    delete_flag: str = ""
+
+
+class ExchangePortfolioRequestMessage(MessagePacket):
+    """Exchange portfolio request (EXCH_PORTF_IN 1775, 44 bytes)."""
+
+    last_update_dt_time: int = 0
+
+    packet_length: ClassVar[int] = 44
+    transaction_code: ClassVar[int] = 1775
+
+
+class ExchangePortfolioResponseMessage(MessagePacket):
+    """Exchange portfolio response (EXCH_PORTF_OUT 1776, 329 bytes).
+
+    Up to 15 PORTFOLIO_DATA records (spec Table 22).
+    """
+
+    number_of_records: int = 0
+    more_records: str = ""
+    filler: str = ""
+    records: list[PortfolioData] = Field(default_factory=list)
+
+    packet_length: ClassVar[int] = 329
+    transaction_code: ClassVar[int] = 1776
+
+
+# ---------------------------------------------------------------------------
+# Chapter 3 logon/download: update local database (7300/7307/7304/7308)
+# ---------------------------------------------------------------------------
+
+
+class UpdateLocalDatabaseMessage(MessagePacket):
+    """Update local database request (UPDATE_LOCALDB_IN 7300, 82 bytes).
+
+    Carries the last-update timestamps for security/participant/instrument/
+    index downloads plus the client's latest market-status snapshot (spec
+    Table 14).
+    """
+
+    last_update_security_time: int = 0
+    last_update_participant_time: int = 0
+    last_update_instrument_time: int = 0
+    last_update_index_time: int = 0
+    request_for_open_orders: str = ""
+    market_status: MarketStatus = MarketStatus()
+    ex_market_status: MarketStatus = MarketStatus()
+    pl_market_status: MarketStatus = MarketStatus()
+
+    packet_length: ClassVar[int] = 82
+    transaction_code: ClassVar[int] = 7300
+
+
+class UpdateLdbHeaderMessage(MessagePacket):
+    """Update local database header (UPDATE_LOCALDB_HEADER 7307, 42 bytes)."""
+
+    reserved: str = ""
+
+    packet_length: ClassVar[int] = 42
+    transaction_code: ClassVar[int] = 7307
+
+
+class UpdateLdbDataMessage(MessagePacket):
+    """Update local database data record (UPDATE_LOCALDB_DATA 7304).
+
+    Per spec the download data is wrapped in an outer MESSAGE_HEADER (7304)
+    followed by an INNER_MESSAGE_HEADER and the actual record; ``payload``
+    holds the raw inner packet bytes so the codec stays faithful to the wire.
+    """
+
+    payload: bytes = b""
+
+    transaction_code: ClassVar[int] = 7304
+
+    def build_header(self, message_length: int | None = None) -> MESSAGE_HEADER:
+        return self.header.model_copy(
+            update={
+                "message_length": message_length
+                or (40 + len(self.payload))
+            }
+        )
+
+
+class UpdateLdbTrailerMessage(MessagePacket):
+    """Update local database trailer (UPDATE_LOCALDB_TRAILER 7308, 42 bytes)."""
+
+    reserved: str = ""
+
+    packet_length: ClassVar[int] = 42
+    transaction_code: ClassVar[int] = 7308
+
+
+# ---------------------------------------------------------------------------
+# Chapter 11 direct interface: MS_GR_REQUEST (2400) / MS_GR_RESPONSE (2401)
+# ---------------------------------------------------------------------------
 
 class GrRequestMessage(MessagePacket):
     """Gateway router request (GR_REQUEST 2400, 48 bytes, spec Ch 11).
@@ -1134,6 +1302,16 @@ SUPPORTED_TRANSCODES: dict[int, type[BaseModel]] = {
      23000: BoxSignOnRequestMessage,
      23001: BoxSignOnResponseMessage,
      20322: BoxSignOffMessage,
+     # Chapter 3 logon/download: system info and portfolio
+     1600: SystemInfoRequestMessage,
+     1601: SystemInfoDataMessage,
+     1775: ExchangePortfolioRequestMessage,
+     1776: ExchangePortfolioResponseMessage,
+     # Chapter 3 logon/download: update local database
+     7300: UpdateLocalDatabaseMessage,
+     7307: UpdateLdbHeaderMessage,
+     7304: UpdateLdbDataMessage,
+     7308: UpdateLdbTrailerMessage,
 }
 
 

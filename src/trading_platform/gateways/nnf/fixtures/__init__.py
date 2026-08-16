@@ -27,9 +27,12 @@ from trading_platform.gateways.nnf.protocol.messages import (
     BoxSignOnResponseMessage,
     DownloadDataMessage,
     ErrorResponseMessage,
+    ExchangePortfolioRequestMessage,
+    ExchangePortfolioResponseMessage,
     GrRequestMessage,
     GrResponseMessage,
     HeartbeatMessage,
+    MarketStatus,
     MboInfo,
     MbpInfo,
     MbpInformation,
@@ -40,11 +43,14 @@ from trading_platform.gateways.nnf.protocol.messages import (
     OrderEntryMessage,
     OrderErrorMessage,
     OrderModificationMessage,
+    PortfolioData,
     PriceModificationMessage,
     SecureBoxRegistrationRequestMessage,
     SecureBoxRegistrationResponseMessage,
     SignOffMessage,
     SignOnMessage,
+    SystemInfoDataMessage,
+    SystemInfoRequestMessage,
     TickerIndexInfo,
     TradeConfirmationMessage,
     TradeInquiryMessage,
@@ -52,6 +58,10 @@ from trading_platform.gateways.nnf.protocol.messages import (
     TrimmedOrderEntryMessage,
     TrimmedOrderResponseMessage,
     TrimmedTradeConfirmationMessage,
+    UpdateLdbDataMessage,
+    UpdateLdbHeaderMessage,
+    UpdateLdbTrailerMessage,
+    UpdateLocalDatabaseMessage,
 )
 
 #: Label clarifying the provenance of these fixtures.
@@ -363,6 +373,137 @@ def build_box_sign_off() -> BoxSignOffMessage:
     )
 
 
+def build_system_info_request() -> SystemInfoRequestMessage:
+    """A synthetic system information request (1600, 44 bytes)."""
+    return SystemInfoRequestMessage(
+        header=MESSAGE_HEADER(
+            transaction_code=1600,
+            message_length=44,
+        ),
+        last_update_portfolio_time=0,
+    )
+
+
+def build_system_info_data() -> SystemInfoDataMessage:
+    """A synthetic system information response (1601, 106 bytes)."""
+    return SystemInfoDataMessage(
+        header=MESSAGE_HEADER(
+            transaction_code=1601,
+            message_length=106,
+        ),
+        market_status=MarketStatus(normal=1, oddlot=1, spot=1, auction=1),
+        ex_market_status=MarketStatus(normal=1, oddlot=1, spot=1, auction=1),
+        pl_market_status=MarketStatus(normal=1, oddlot=1, spot=1, auction=1),
+        update_portfolio="Y",
+        market_index=0,
+        default_settlement_normal=1,
+        default_settlement_spot=1,
+        default_settlement_auction=1,
+        competitor_period=0,
+        solicitor_period=0,
+        warning_percent=10,
+        volume_freeze_percent=20,
+        snap_quote_time=30,
+        board_lot_quantity=75,
+        tick_size=5,
+        maximum_gtc_days=5,
+        disclosed_quantity_percent_allowed=20,
+        risk_free_interest_rate=4,
+    )
+
+
+def build_exchange_portfolio_request() -> ExchangePortfolioRequestMessage:
+    """A synthetic exchange portfolio request (1775, 44 bytes)."""
+    return ExchangePortfolioRequestMessage(
+        header=MESSAGE_HEADER(
+            transaction_code=1775,
+            message_length=44,
+        ),
+        last_update_dt_time=0,
+    )
+
+
+def build_exchange_portfolio_response() -> ExchangePortfolioResponseMessage:
+    """A synthetic exchange portfolio response (1776, 329 bytes)."""
+    return ExchangePortfolioResponseMessage(
+        header=MESSAGE_HEADER(
+            transaction_code=1776,
+            message_length=329,
+        ),
+        number_of_records=2,
+        more_records="N",
+        filler="",
+        records=[
+            PortfolioData(
+                portfolio="DEF_PORT",
+                token=1001,
+                last_update_dt_time=0,
+                delete_flag="N",
+            ),
+            PortfolioData(
+                portfolio="CUSTOM",
+                token=2002,
+                last_update_dt_time=0,
+                delete_flag="N",
+            ),
+        ],
+    )
+
+
+def build_update_local_database() -> UpdateLocalDatabaseMessage:
+    """A synthetic update local database request (7300, 82 bytes)."""
+    return UpdateLocalDatabaseMessage(
+        header=MESSAGE_HEADER(
+            transaction_code=7300,
+            message_length=82,
+        ),
+        last_update_security_time=0,
+        last_update_participant_time=0,
+        last_update_instrument_time=0,
+        last_update_index_time=0,
+        request_for_open_orders="N",
+        market_status=MarketStatus(normal=1, oddlot=1, spot=1, auction=1),
+        ex_market_status=MarketStatus(normal=1, oddlot=1, spot=1, auction=1),
+        pl_market_status=MarketStatus(normal=1, oddlot=1, spot=1, auction=1),
+    )
+
+
+def build_update_ldb_header() -> UpdateLdbHeaderMessage:
+    """A synthetic update local database header (7307, 42 bytes)."""
+    return UpdateLdbHeaderMessage(
+        header=MESSAGE_HEADER(
+            transaction_code=7307,
+            message_length=42,
+        ),
+        reserved="",
+    )
+
+
+def build_update_ldb_data_record(
+    payload: bytes | None = None,
+) -> UpdateLdbDataMessage:
+    """A synthetic update local database data record (7304)."""
+    inner = payload if payload is not None else encode(build_order_confirmation())
+    return UpdateLdbDataMessage(
+        header=MESSAGE_HEADER(
+            transaction_code=7304,
+            message_length=40 + len(inner),
+        ),
+        payload=inner,
+    )
+
+
+def build_update_ldb_trailer() -> UpdateLdbTrailerMessage:
+    """A synthetic update local database trailer (7308, 42 bytes)."""
+    return UpdateLdbTrailerMessage(
+        header=MESSAGE_HEADER(
+            transaction_code=7308,
+            message_length=42,
+        ),
+        reserved="",
+    )
+
+
 #: Canonical encoded fixtures keyed by a descriptive name.
 NNF_FIXTURES: dict[str, bytes] = {
     "signon_request": encode(build_signon_request()),
@@ -386,6 +527,14 @@ NNF_FIXTURES: dict[str, bytes] = {
     "box_sign_on_request": encode(build_box_sign_on_request()),
     "box_sign_on_response": encode(build_box_sign_on_response()),
     "box_sign_off": encode(build_box_sign_off()),
+    "system_info_request": encode(build_system_info_request()),
+    "system_info_data": encode(build_system_info_data()),
+    "exchange_portfolio_request": encode(build_exchange_portfolio_request()),
+    "exchange_portfolio_response": encode(build_exchange_portfolio_response()),
+    "update_local_database": encode(build_update_local_database()),
+    "update_ldb_header": encode(build_update_ldb_header()),
+    "update_ldb_data_record": encode(build_update_ldb_data_record()),
+    "update_ldb_trailer": encode(build_update_ldb_trailer()),
 }
 
 

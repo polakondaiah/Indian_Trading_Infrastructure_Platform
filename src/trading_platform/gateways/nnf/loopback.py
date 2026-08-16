@@ -66,9 +66,11 @@ from trading_platform.gateways.nnf.protocol.messages import (
     DownloadDataMessage,
     DownloadHeaderMessage,
     DownloadTrailerMessage,
+    ExchangePortfolioResponseMessage,
     GrRequestMessage,
     GrResponseMessage,
     HeartbeatMessage,
+    MarketStatus,
     MboInfo,
     MbpInfo,
     MbpInformation,
@@ -79,9 +81,11 @@ from trading_platform.gateways.nnf.protocol.messages import (
     OrderErrorMessage,
     OrderModificationConfirmationMessage,
     OrderModificationRejectMessage,
+    PortfolioData,
     SecureBoxRegistrationResponseMessage,
     SignOffOutMessage,
     SignOnMessage,
+    SystemInfoDataMessage,
     TickerIndexInfo,
     TradeCancellationOutMessage,
     TradeConfirmationMessage,
@@ -92,6 +96,7 @@ from trading_platform.gateways.nnf.protocol.messages import (
     TrimmedOrderEntryMessage,
     TrimmedOrderResponseMessage,
     TrimmedTradeConfirmationMessage,
+    UpdateLdbHeaderMessage,
 )
 
 codec = NNFCodec()
@@ -363,6 +368,12 @@ class FakeExchangeServer:
             return self._box_sign_on_response(message)
         if transcode == 20322:
             return self._box_sign_off_response(message)
+        if transcode == 1600:
+            return self._system_info_response()
+        if transcode == 1775:
+            return self._exchange_portfolio_response()
+        if transcode == 7300:
+            return self._update_local_database_response()
         if not signed_on:
             return None
         if transcode == 2000:
@@ -494,6 +505,70 @@ class FakeExchangeServer:
                 error_code=0,
             ),
             box_id=request.box_id,
+        )
+
+    def _system_info_response(self) -> SystemInfoDataMessage:
+        """Answer SYSTEM_INFORMATION_IN (1600) with market status + parameters."""
+        return SystemInfoDataMessage(
+            header=MESSAGE_HEADER(
+                transaction_code=1601,
+                message_length=106,
+                error_code=0,
+            ),
+            market_status=MarketStatus(normal=1, oddlot=1, spot=1, auction=1),
+            ex_market_status=MarketStatus(normal=1, oddlot=1, spot=1, auction=1),
+            pl_market_status=MarketStatus(normal=1, oddlot=1, spot=1, auction=1),
+            update_portfolio="Y",
+            market_index=0,
+            default_settlement_normal=1,
+            default_settlement_spot=1,
+            default_settlement_auction=1,
+            competitor_period=0,
+            solicitor_period=0,
+            warning_percent=10,
+            volume_freeze_percent=20,
+            snap_quote_time=30,
+            board_lot_quantity=75,
+            tick_size=5,
+            maximum_gtc_days=5,
+            disclosed_quantity_percent_allowed=20,
+            risk_free_interest_rate=4,
+        )
+
+    def _exchange_portfolio_response(self) -> ExchangePortfolioResponseMessage:
+        """Answer EXCH_PORTF_IN (1775) with a single default portfolio."""
+        return ExchangePortfolioResponseMessage(
+            header=MESSAGE_HEADER(
+                transaction_code=1776,
+                message_length=329,
+                error_code=0,
+            ),
+            number_of_records=1,
+            more_records="N",
+            filler="",
+            records=[
+                PortfolioData(
+                    portfolio="DEFAULT",
+                    token=1,
+                    last_update_dt_time=0,
+                    delete_flag="N",
+                )
+            ],
+        )
+
+    def _update_local_database_response(self) -> UpdateLdbHeaderMessage:
+        """Answer UPDATE_LOCALDB_IN (7300) by starting a download stream.
+
+        The loopback exchange acknowledges the request with an empty
+        UPDATE_LOCALDB_HEADER (7307) so clients can drive the download flow.
+        """
+        return UpdateLdbHeaderMessage(
+            header=MESSAGE_HEADER(
+                transaction_code=7307,
+                message_length=42,
+                error_code=0,
+            ),
+            reserved="",
         )
 
     def _order_entry_response(self, message: object) -> object:

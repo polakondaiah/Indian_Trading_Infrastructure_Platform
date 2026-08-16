@@ -33,10 +33,13 @@ from trading_platform.gateways.nnf.protocol.messages import (
     DownloadHeaderMessage,
     DownloadTrailerMessage,
     ErrorResponseMessage,
+    ExchangePortfolioRequestMessage,
+    ExchangePortfolioResponseMessage,
     GrRequestMessage,
     GrResponseMessage,
     HeartbeatMessage,
     InvalidMessageLengthResponseMessage,
+    MarketStatus,
     MboInfo,
     MbpInfo,
     MbpInformation,
@@ -44,12 +47,15 @@ from trading_platform.gateways.nnf.protocol.messages import (
     MessagePacket,
     OnlyMbpData,
     OrderEntryMessage,
+    PortfolioData,
     PriceModificationMessage,
     SecureBoxRegistrationRequestMessage,
     SecureBoxRegistrationResponseMessage,
     SignOffMessage,
     SignOffOutMessage,
     SignOnMessage,
+    SystemInfoDataMessage,
+    SystemInfoRequestMessage,
     TickerIndexInfo,
     TradeConfirmationMessage,
     TradeInquiryMessage,
@@ -58,6 +64,10 @@ from trading_platform.gateways.nnf.protocol.messages import (
     TrimmedOrderEntryMessage,
     TrimmedOrderResponseMessage,
     TrimmedTradeConfirmationMessage,
+    UpdateLdbDataMessage,
+    UpdateLdbHeaderMessage,
+    UpdateLdbTrailerMessage,
+    UpdateLocalDatabaseMessage,
 )
 
 
@@ -1418,6 +1428,14 @@ def _decode_download_record(
     return DownloadDataMessage(header=header, payload=raw[_DOWNLOAD_RECORD_HEADER_SIZE:])
 
 
+def _decode_update_ldb_record(
+    raw: bytes, header: MESSAGE_HEADER
+) -> UpdateLdbDataMessage:
+    return UpdateLdbDataMessage(
+        header=header, payload=raw[_DOWNLOAD_RECORD_HEADER_SIZE:]
+    )
+
+
 # ---------------------------------------------------------------------------
 # Chapter 11 direct interface: GR_REQUEST/GR_RESPONSE (2400/2401)
 # ---------------------------------------------------------------------------
@@ -1559,6 +1577,264 @@ def decode_box_sign_off(raw: bytes, header: MESSAGE_HEADER) -> BoxSignOffMessage
     )
 
 
+# ---------------------------------------------------------------------------
+# Chapter 3 logon/download: system information (1600/1601)
+# ---------------------------------------------------------------------------
+
+_MARKET_STATUS_OFFSETS = (0, 2, 4, 6)
+
+
+def _encode_market_status(status: MarketStatus) -> bytes:
+    return struct.pack(
+        ">hhhh", status.normal, status.oddlot, status.spot, status.auction
+    )
+
+
+def _decode_market_status(raw: bytes, offset: int) -> MarketStatus:
+    normal, oddlot, spot, auction = struct.unpack_from(">hhhh", raw, offset)
+    return MarketStatus(normal=normal, oddlot=oddlot, spot=spot, auction=auction)
+
+
+def encode_system_info_request(message: SystemInfoRequestMessage) -> bytes:
+    buffer = bytearray(b"\x00" * 44)
+    buffer[: _HEADER_SIZE] = encode_header(message.build_header())
+    struct.pack_into(">i", buffer, 40, message.last_update_portfolio_time)
+    return bytes(buffer)
+
+
+def decode_system_info_request(
+    raw: bytes, header: MESSAGE_HEADER
+) -> SystemInfoRequestMessage:
+    if len(raw) < 44:
+        raise ValueError(f"SYSTEM_INFORMATION_IN too short: {len(raw)}")
+    return SystemInfoRequestMessage(
+        header=header,
+        last_update_portfolio_time=struct.unpack_from(">i", raw, 40)[0],
+    )
+
+
+def encode_system_info_data(message: SystemInfoDataMessage) -> bytes:
+    buffer = bytearray(b"\x00" * 106)
+    buffer[: _HEADER_SIZE] = encode_header(message.build_header())
+    buffer[40:48] = _encode_market_status(message.market_status)
+    buffer[48:56] = _encode_market_status(message.ex_market_status)
+    buffer[56:64] = _encode_market_status(message.pl_market_status)
+    buffer[64:65] = _pad_ascii(message.update_portfolio, 1)
+    struct.pack_into(">i", buffer, 65, message.market_index)
+
+    def put_shorts(offset: int, *values: int) -> None:
+        packed = struct.pack(">" + "h" * len(values), *values)
+        buffer[offset : offset + len(packed)] = packed
+
+    put_shorts(
+        69,
+        message.default_settlement_normal,
+        message.default_settlement_spot,
+        message.default_settlement_auction,
+        message.competitor_period,
+        message.solicitor_period,
+        message.warning_percent,
+        message.volume_freeze_percent,
+        message.snap_quote_time,
+    )
+    struct.pack_into(">i", buffer, 87, message.board_lot_quantity)
+    struct.pack_into(">i", buffer, 91, message.tick_size)
+    put_shorts(95, message.maximum_gtc_days)
+    put_shorts(99, message.disclosed_quantity_percent_allowed)
+    struct.pack_into(">i", buffer, 101, message.risk_free_interest_rate)
+    return bytes(buffer)
+
+
+def decode_system_info_data(
+    raw: bytes, header: MESSAGE_HEADER
+) -> SystemInfoDataMessage:
+    if len(raw) < 106:
+        raise ValueError(f"SYSTEM_INFORMATION_OUT too short: {len(raw)}")
+
+    def get_shorts(offset: int, count: int) -> list[int]:
+        return list(struct.unpack_from(">" + "h" * count, raw, offset))
+
+    return SystemInfoDataMessage(
+        header=header,
+        market_status=_decode_market_status(raw, 40),
+        ex_market_status=_decode_market_status(raw, 48),
+        pl_market_status=_decode_market_status(raw, 56),
+        update_portfolio=_unpad_ascii(raw[64:65]),
+        market_index=struct.unpack_from(">i", raw, 65)[0],
+        default_settlement_normal=get_shorts(69, 8)[0],
+        default_settlement_spot=get_shorts(69, 8)[1],
+        default_settlement_auction=get_shorts(69, 8)[2],
+        competitor_period=get_shorts(69, 8)[3],
+        solicitor_period=get_shorts(69, 8)[4],
+        warning_percent=get_shorts(69, 8)[5],
+        volume_freeze_percent=get_shorts(69, 8)[6],
+        snap_quote_time=get_shorts(69, 8)[7],
+        board_lot_quantity=struct.unpack_from(">i", raw, 87)[0],
+        tick_size=struct.unpack_from(">i", raw, 91)[0],
+        maximum_gtc_days=get_shorts(95, 1)[0],
+        disclosed_quantity_percent_allowed=get_shorts(99, 1)[0],
+        risk_free_interest_rate=struct.unpack_from(">i", raw, 101)[0],
+    )
+
+
+# ---------------------------------------------------------------------------
+# Chapter 3 logon/download: exchange portfolio (1775/1776)
+# ---------------------------------------------------------------------------
+
+
+def _encode_portfolio_data(record: PortfolioData) -> bytes:
+    buffer = bytearray(b"\x00" * 19)
+    buffer[0:10] = _pad_ascii(record.portfolio, 10)
+    struct.pack_into(">i", buffer, 10, record.token)
+    struct.pack_into(">i", buffer, 14, record.last_update_dt_time)
+    buffer[18:19] = _pad_ascii(record.delete_flag, 1)
+    return bytes(buffer)
+
+
+def _decode_portfolio_data(raw: bytes, offset: int) -> PortfolioData:
+    return PortfolioData(
+        portfolio=_unpad_ascii(raw[offset : offset + 10]),
+        token=struct.unpack_from(">i", raw, offset + 10)[0],
+        last_update_dt_time=struct.unpack_from(">i", raw, offset + 14)[0],
+        delete_flag=_unpad_ascii(raw[offset + 18 : offset + 19]),
+    )
+
+
+def encode_exchange_portfolio_request(message: ExchangePortfolioRequestMessage) -> bytes:
+    buffer = bytearray(b"\x00" * 44)
+    buffer[: _HEADER_SIZE] = encode_header(message.build_header())
+    struct.pack_into(">i", buffer, 40, message.last_update_dt_time)
+    return bytes(buffer)
+
+
+def decode_exchange_portfolio_request(
+    raw: bytes, header: MESSAGE_HEADER
+) -> ExchangePortfolioRequestMessage:
+    if len(raw) < 44:
+        raise ValueError(f"EXCH_PORTF_IN too short: {len(raw)}")
+    return ExchangePortfolioRequestMessage(
+        header=header,
+        last_update_dt_time=struct.unpack_from(">i", raw, 40)[0],
+    )
+
+
+def encode_exchange_portfolio_response(
+    message: ExchangePortfolioResponseMessage,
+) -> bytes:
+    buffer = bytearray(b"\x00" * 329)
+    buffer[: _HEADER_SIZE] = encode_header(message.build_header())
+    struct.pack_into(">h", buffer, 40, message.number_of_records)
+    buffer[42:43] = _pad_ascii(message.more_records, 1)
+    buffer[43:44] = _pad_ascii(message.filler, 1)
+    for index, record in enumerate(message.records[:15]):
+        buffer[44 + index * 19 : 44 + (index + 1) * 19] = _encode_portfolio_data(record)
+    return bytes(buffer)
+
+
+def decode_exchange_portfolio_response(
+    raw: bytes, header: MESSAGE_HEADER
+) -> ExchangePortfolioResponseMessage:
+    if len(raw) < 329:
+        raise ValueError(f"EXCH_PORTF_OUT too short: {len(raw)}")
+    number_of_records = struct.unpack_from(">h", raw, 40)[0]
+    records = [
+        _decode_portfolio_data(raw, 44 + index * 19)
+        for index in range(min(number_of_records, 15))
+    ]
+    return ExchangePortfolioResponseMessage(
+        header=header,
+        number_of_records=number_of_records,
+        more_records=_unpad_ascii(raw[42:43]),
+        filler=_unpad_ascii(raw[43:44]),
+        records=records,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Chapter 3 logon/download: update local database (7300/7307/7304/7308)
+# ---------------------------------------------------------------------------
+
+
+def encode_update_local_database(message: UpdateLocalDatabaseMessage) -> bytes:
+    buffer = bytearray(b"\x00" * 82)
+    buffer[: _HEADER_SIZE] = encode_header(message.build_header())
+    struct.pack_into(">i", buffer, 40, message.last_update_security_time)
+    struct.pack_into(">i", buffer, 44, message.last_update_participant_time)
+    struct.pack_into(">i", buffer, 48, message.last_update_instrument_time)
+    struct.pack_into(">i", buffer, 52, message.last_update_index_time)
+    buffer[56:57] = _pad_ascii(message.request_for_open_orders, 1)
+    buffer[58:66] = _encode_market_status(message.market_status)
+    buffer[66:74] = _encode_market_status(message.ex_market_status)
+    buffer[74:82] = _encode_market_status(message.pl_market_status)
+    return bytes(buffer)
+
+
+def decode_update_local_database(
+    raw: bytes, header: MESSAGE_HEADER
+) -> UpdateLocalDatabaseMessage:
+    if len(raw) < 82:
+        raise ValueError(f"UPDATE_LOCALDB_IN too short: {len(raw)}")
+    return UpdateLocalDatabaseMessage(
+        header=header,
+        last_update_security_time=struct.unpack_from(">i", raw, 40)[0],
+        last_update_participant_time=struct.unpack_from(">i", raw, 44)[0],
+        last_update_instrument_time=struct.unpack_from(">i", raw, 48)[0],
+        last_update_index_time=struct.unpack_from(">i", raw, 52)[0],
+        request_for_open_orders=_unpad_ascii(raw[56:57]),
+        market_status=_decode_market_status(raw, 58),
+        ex_market_status=_decode_market_status(raw, 66),
+        pl_market_status=_decode_market_status(raw, 74),
+    )
+
+
+def encode_update_ldb_header(message: UpdateLdbHeaderMessage) -> bytes:
+    buffer = bytearray(b"\x00" * 42)
+    buffer[: _HEADER_SIZE] = encode_header(message.build_header())
+    buffer[40:42] = _pad_ascii(message.reserved, 2)
+    return bytes(buffer)
+
+
+def decode_update_ldb_header(
+    raw: bytes, header: MESSAGE_HEADER
+) -> UpdateLdbHeaderMessage:
+    if len(raw) < 42:
+        raise ValueError(f"UPDATE_LOCALDB_HEADER too short: {len(raw)}")
+    return UpdateLdbHeaderMessage(header=header, reserved=_unpad_ascii(raw[40:42]))
+
+
+def encode_update_ldb_trailer(message: UpdateLdbTrailerMessage) -> bytes:
+    buffer = bytearray(b"\x00" * 42)
+    buffer[: _HEADER_SIZE] = encode_header(message.build_header())
+    buffer[40:42] = _pad_ascii(message.reserved, 2)
+    return bytes(buffer)
+
+
+def decode_update_ldb_trailer(
+    raw: bytes, header: MESSAGE_HEADER
+) -> UpdateLdbTrailerMessage:
+    if len(raw) < 42:
+        raise ValueError(f"UPDATE_LOCALDB_TRAILER too short: {len(raw)}")
+    return UpdateLdbTrailerMessage(header=header, reserved=_unpad_ascii(raw[40:42]))
+
+
+def validate_chapter3_layout() -> None:
+    """Assert Chapter 3 packet length invariants (spec Tables 8/9/21/22/14/15/20).
+
+    - MS_SYSTEM_INFO_REQ is exactly 44 bytes; MS_SYSTEM_INFO_DATA 106 bytes.
+    - EXCH_PORTFOLIO_REQ is 44 bytes; EXCH_PORTFOLIO_RESP 329 bytes
+      (40 + 4 + 15 * 19 == 329).
+    - UPDATE_LOCALDB_IN is 82 bytes; its header/trailer are 42 bytes each.
+    """
+    assert SystemInfoRequestMessage.packet_length == 44
+    assert SystemInfoDataMessage.packet_length == 106
+    assert ExchangePortfolioRequestMessage.packet_length == 44
+    assert ExchangePortfolioResponseMessage.packet_length == 329
+    assert 40 + 4 + 15 * 19 == 329
+    assert UpdateLocalDatabaseMessage.packet_length == 82
+    assert UpdateLdbHeaderMessage.packet_length == 42
+    assert UpdateLdbTrailerMessage.packet_length == 42
+
+
 def validate_direct_interface_layout() -> None:
     """Assert Chapter 11 packet length invariants (spec Ch 11 tables).
 
@@ -1619,6 +1895,22 @@ class NNFCodec:
             return encode_box_sign_on_response(message)
         if isinstance(message, BoxSignOffMessage):
             return encode_box_sign_off(message)
+        if isinstance(message, SystemInfoRequestMessage):
+            return encode_system_info_request(message)
+        if isinstance(message, SystemInfoDataMessage):
+            return encode_system_info_data(message)
+        if isinstance(message, ExchangePortfolioRequestMessage):
+            return encode_exchange_portfolio_request(message)
+        if isinstance(message, ExchangePortfolioResponseMessage):
+            return encode_exchange_portfolio_response(message)
+        if isinstance(message, UpdateLocalDatabaseMessage):
+            return encode_update_local_database(message)
+        if isinstance(message, UpdateLdbHeaderMessage):
+            return encode_update_ldb_header(message)
+        if isinstance(message, UpdateLdbTrailerMessage):
+            return encode_update_ldb_trailer(message)
+        if isinstance(message, UpdateLdbDataMessage):
+            return encode_header(message.build_header()) + message.payload
         if isinstance(message, _HEADER_ONLY_MODELS):
             return _encode_header_only(message)
         raise ValueError(f"unsupported message type: {type(message).__name__}")
@@ -1660,6 +1952,22 @@ class NNFCodec:
             return header, decode_box_sign_on_response(raw, header)
         if model is BoxSignOffMessage:
             return header, decode_box_sign_off(raw, header)
+        if model is SystemInfoRequestMessage:
+            return header, decode_system_info_request(raw, header)
+        if model is SystemInfoDataMessage:
+            return header, decode_system_info_data(raw, header)
+        if model is ExchangePortfolioRequestMessage:
+            return header, decode_exchange_portfolio_request(raw, header)
+        if model is ExchangePortfolioResponseMessage:
+            return header, decode_exchange_portfolio_response(raw, header)
+        if model is UpdateLocalDatabaseMessage:
+            return header, decode_update_local_database(raw, header)
+        if model is UpdateLdbHeaderMessage:
+            return header, decode_update_ldb_header(raw, header)
+        if model is UpdateLdbTrailerMessage:
+            return header, decode_update_ldb_trailer(raw, header)
+        if model is UpdateLdbDataMessage:
+            return header, _decode_update_ldb_record(raw, header)
         if issubclass(model, _HEADER_ONLY_MODELS):
             return header, _decode_header_only(raw, header, model)
         raise ValueError(
