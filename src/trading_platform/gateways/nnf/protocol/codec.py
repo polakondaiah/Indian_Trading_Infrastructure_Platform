@@ -26,10 +26,15 @@ from trading_platform.gateways.nnf.protocol.messages import (
     BcastMboMbpMessage,
     BcastOnlyMbpMessage,
     BcastTickerMessage,
+    BoxSignOffMessage,
+    BoxSignOnRequestMessage,
+    BoxSignOnResponseMessage,
     DownloadDataMessage,
     DownloadHeaderMessage,
     DownloadTrailerMessage,
     ErrorResponseMessage,
+    GrRequestMessage,
+    GrResponseMessage,
     HeartbeatMessage,
     InvalidMessageLengthResponseMessage,
     MboInfo,
@@ -40,6 +45,8 @@ from trading_platform.gateways.nnf.protocol.messages import (
     OnlyMbpData,
     OrderEntryMessage,
     PriceModificationMessage,
+    SecureBoxRegistrationRequestMessage,
+    SecureBoxRegistrationResponseMessage,
     SignOffMessage,
     SignOffOutMessage,
     SignOnMessage,
@@ -1383,6 +1390,7 @@ _HEADER_ONLY_MODELS = (
     DownloadHeaderMessage,
     DownloadTrailerMessage,
     InvalidMessageLengthResponseMessage,
+    SecureBoxRegistrationResponseMessage,
 )
 
 def _encode_header_only(message: MessagePacket) -> bytes:
@@ -1408,6 +1416,165 @@ def _decode_download_record(
     raw: bytes, header: MESSAGE_HEADER
 ) -> DownloadDataMessage:
     return DownloadDataMessage(header=header, payload=raw[_DOWNLOAD_RECORD_HEADER_SIZE:])
+
+
+# ---------------------------------------------------------------------------
+# Chapter 11 direct interface: GR_REQUEST/GR_RESPONSE (2400/2401)
+# ---------------------------------------------------------------------------
+
+
+def encode_gr_request(message: GrRequestMessage) -> bytes:
+    buffer = bytearray(b"\x00" * 48)
+    buffer[: _HEADER_SIZE] = encode_header(message.build_header())
+    struct.pack_into(">h", buffer, 40, message.box_id)
+    buffer[42:47] = _pad_ascii(message.broker_id, 5)
+    buffer[47:48] = _pad_ascii(message.filler, 1)
+    return bytes(buffer)
+
+
+def decode_gr_request(raw: bytes, header: MESSAGE_HEADER) -> GrRequestMessage:
+    if len(raw) < 48:
+        raise ValueError(f"GR_REQUEST packet too short: {len(raw)}")
+    return GrRequestMessage(
+        header=header,
+        box_id=struct.unpack_from(">h", raw, 40)[0],
+        broker_id=_unpad_ascii(raw[42:47]),
+        filler=_unpad_ascii(raw[47:48]),
+    )
+
+
+def encode_gr_response(message: GrResponseMessage) -> bytes:
+    buffer = bytearray(b"\x00" * 124)
+    buffer[: _HEADER_SIZE] = encode_header(message.build_header())
+    struct.pack_into(">h", buffer, 40, message.box_id)
+    buffer[42:47] = _pad_ascii(message.broker_id, 5)
+    buffer[47:48] = _pad_ascii(message.filler, 1)
+    buffer[48:64] = _pad_ascii(message.ip_address, 16)
+    struct.pack_into(">i", buffer, 64, message.port)
+    buffer[68:76] = _pad_ascii(message.session_key, 8)
+    buffer[76:108] = _pad_ascii(message.cryptographic_key, 32)
+    buffer[108:124] = _pad_ascii(message.cryptographic_iv, 16)
+    return bytes(buffer)
+
+
+def decode_gr_response(raw: bytes, header: MESSAGE_HEADER) -> GrResponseMessage:
+    if len(raw) < 124:
+        raise ValueError(f"GR_RESPONSE packet too short: {len(raw)}")
+    return GrResponseMessage(
+        header=header,
+        box_id=struct.unpack_from(">h", raw, 40)[0],
+        broker_id=_unpad_ascii(raw[42:47]),
+        filler=_unpad_ascii(raw[47:48]),
+        ip_address=_unpad_ascii(raw[48:64]),
+        port=struct.unpack_from(">i", raw, 64)[0],
+        session_key=_unpad_ascii(raw[68:76]),
+        cryptographic_key=_unpad_ascii(raw[76:108]),
+        cryptographic_iv=_unpad_ascii(raw[108:124]),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Chapter 11 direct interface: secure box registration (23008/23009)
+# ---------------------------------------------------------------------------
+
+
+def encode_secure_box_registration(message: SecureBoxRegistrationRequestMessage) -> bytes:
+    buffer = bytearray(b"\x00" * 42)
+    buffer[: _HEADER_SIZE] = encode_header(message.build_header())
+    struct.pack_into(">h", buffer, 40, message.box_id)
+    return bytes(buffer)
+
+
+def decode_secure_box_registration(
+    raw: bytes, header: MESSAGE_HEADER
+) -> SecureBoxRegistrationRequestMessage:
+    if len(raw) < 42:
+        raise ValueError(f"SECURE_BOX_REGISTRATION_REQUEST too short: {len(raw)}")
+    return SecureBoxRegistrationRequestMessage(
+        header=header,
+        box_id=struct.unpack_from(">h", raw, 40)[0],
+    )
+
+
+# ---------------------------------------------------------------------------
+# Chapter 11 direct interface: box sign-on (23000/23001) and sign-off (20322)
+# ---------------------------------------------------------------------------
+
+
+def encode_box_sign_on(message: BoxSignOnRequestMessage) -> bytes:
+    buffer = bytearray(b"\x00" * 60)
+    buffer[: _HEADER_SIZE] = encode_header(message.build_header())
+    struct.pack_into(">h", buffer, 40, message.box_id)
+    buffer[42:47] = _pad_ascii(message.broker_id, 5)
+    buffer[47:52] = _pad_ascii(message.reserved, 5)
+    buffer[52:60] = _pad_ascii(message.session_key, 8)
+    return bytes(buffer)
+
+
+def decode_box_sign_on(raw: bytes, header: MESSAGE_HEADER) -> BoxSignOnRequestMessage:
+    if len(raw) < 60:
+        raise ValueError(f"BOX_SIGN_ON_REQUEST_IN too short: {len(raw)}")
+    return BoxSignOnRequestMessage(
+        header=header,
+        box_id=struct.unpack_from(">h", raw, 40)[0],
+        broker_id=_unpad_ascii(raw[42:47]),
+        reserved=_unpad_ascii(raw[47:52]),
+        session_key=_unpad_ascii(raw[52:60]),
+    )
+
+
+def encode_box_sign_on_response(message: BoxSignOnResponseMessage) -> bytes:
+    buffer = bytearray(b"\x00" * 52)
+    buffer[: _HEADER_SIZE] = encode_header(message.build_header())
+    struct.pack_into(">h", buffer, 40, message.box_id)
+    buffer[42:52] = _pad_ascii(message.reserved, 10)
+    return bytes(buffer)
+
+
+def decode_box_sign_on_response(
+    raw: bytes, header: MESSAGE_HEADER
+) -> BoxSignOnResponseMessage:
+    if len(raw) < 52:
+        raise ValueError(f"BOX_SIGN_ON_REQUEST_OUT too short: {len(raw)}")
+    return BoxSignOnResponseMessage(
+        header=header,
+        box_id=struct.unpack_from(">h", raw, 40)[0],
+        reserved=_unpad_ascii(raw[42:52]),
+    )
+
+
+def encode_box_sign_off(message: BoxSignOffMessage) -> bytes:
+    buffer = bytearray(b"\x00" * 42)
+    buffer[: _HEADER_SIZE] = encode_header(message.build_header())
+    struct.pack_into(">h", buffer, 40, message.box_id)
+    return bytes(buffer)
+
+
+def decode_box_sign_off(raw: bytes, header: MESSAGE_HEADER) -> BoxSignOffMessage:
+    if len(raw) < 42:
+        raise ValueError(f"BOX_SIGN_OFF too short: {len(raw)}")
+    return BoxSignOffMessage(
+        header=header,
+        box_id=struct.unpack_from(">h", raw, 40)[0],
+    )
+
+
+def validate_direct_interface_layout() -> None:
+    """Assert Chapter 11 packet length invariants (spec Ch 11 tables).
+
+    - GR_REQUEST is exactly 48 bytes.
+    - GR_RESPONSE is exactly 124 bytes (existing encryption variant).
+    - SECURE_BOX_REGISTRATION_REQUEST is 42 bytes; its response is 40 bytes.
+    - BOX_SIGN_ON_REQUEST_IN is 60 bytes; BOX_SIGN_ON_REQUEST_OUT is 52 bytes.
+    - BOX_SIGN_OFF is 42 bytes.
+    """
+    assert GrRequestMessage.packet_length == 48
+    assert GrResponseMessage.packet_length == 124
+    assert SecureBoxRegistrationRequestMessage.packet_length == 42
+    assert SecureBoxRegistrationResponseMessage.packet_length == 40
+    assert BoxSignOnRequestMessage.packet_length == 60
+    assert BoxSignOnResponseMessage.packet_length == 52
+    assert BoxSignOffMessage.packet_length == 42
 
 
 class NNFCodec:
@@ -1440,6 +1607,18 @@ class NNFCodec:
             return encode_bcast_ticker(message)
         if isinstance(message, BcastOnlyMbpMessage):
             return encode_bcast_only_mbp(message)
+        if isinstance(message, GrRequestMessage):
+            return encode_gr_request(message)
+        if isinstance(message, GrResponseMessage):
+            return encode_gr_response(message)
+        if isinstance(message, SecureBoxRegistrationRequestMessage):
+            return encode_secure_box_registration(message)
+        if isinstance(message, BoxSignOnRequestMessage):
+            return encode_box_sign_on(message)
+        if isinstance(message, BoxSignOnResponseMessage):
+            return encode_box_sign_on_response(message)
+        if isinstance(message, BoxSignOffMessage):
+            return encode_box_sign_off(message)
         if isinstance(message, _HEADER_ONLY_MODELS):
             return _encode_header_only(message)
         raise ValueError(f"unsupported message type: {type(message).__name__}")
@@ -1469,6 +1648,18 @@ class NNFCodec:
             return header, _decode_download_record(raw, header)
         if issubclass(model, TradeInquiryMessage):
             return header, decode_trade_inquiry(raw, header, model)
+        if model is GrRequestMessage:
+            return header, decode_gr_request(raw, header)
+        if model is GrResponseMessage:
+            return header, decode_gr_response(raw, header)
+        if model is SecureBoxRegistrationRequestMessage:
+            return header, decode_secure_box_registration(raw, header)
+        if model is BoxSignOnRequestMessage:
+            return header, decode_box_sign_on(raw, header)
+        if model is BoxSignOnResponseMessage:
+            return header, decode_box_sign_on_response(raw, header)
+        if model is BoxSignOffMessage:
+            return header, decode_box_sign_off(raw, header)
         if issubclass(model, _HEADER_ONLY_MODELS):
             return header, _decode_header_only(raw, header, model)
         raise ValueError(

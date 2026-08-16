@@ -22,8 +22,13 @@ from trading_platform.gateways.nnf.protocol.messages import (
     BcastMboMbpMessage,
     BcastOnlyMbpMessage,
     BcastTickerMessage,
+    BoxSignOffMessage,
+    BoxSignOnRequestMessage,
+    BoxSignOnResponseMessage,
     DownloadDataMessage,
     ErrorResponseMessage,
+    GrRequestMessage,
+    GrResponseMessage,
     HeartbeatMessage,
     MboInfo,
     MbpInfo,
@@ -36,6 +41,8 @@ from trading_platform.gateways.nnf.protocol.messages import (
     OrderErrorMessage,
     OrderModificationMessage,
     PriceModificationMessage,
+    SecureBoxRegistrationRequestMessage,
+    SecureBoxRegistrationResponseMessage,
     SignOffMessage,
     SignOnMessage,
     TickerIndexInfo,
@@ -271,6 +278,91 @@ def build_direct_frame_fixture(sequence: int = 3) -> bytes:
     return build_direct_frame(encode(build_order_confirmation()), sequence)
 
 
+def build_gr_request() -> GrRequestMessage:
+    """A synthetic gateway router request per MS_GR_REQUEST (2400, 48 bytes)."""
+    return GrRequestMessage(
+        header=MESSAGE_HEADER(
+            transaction_code=2400,
+            message_length=48,
+        ),
+        box_id=100,
+        broker_id="BR001",
+    )
+
+
+def build_gr_response() -> GrResponseMessage:
+    """A synthetic gateway router response per MS_GR_RESPONSE (2401, 124 bytes)."""
+    return GrResponseMessage(
+        header=MESSAGE_HEADER(
+            transaction_code=2401,
+            message_length=124,
+        ),
+        box_id=100,
+        broker_id="BR001",
+        ip_address="127.0.0.1",
+        port=15000,
+        session_key="SESSKEY1",
+        cryptographic_key="0123456789ABCDEF" * 2,
+        cryptographic_iv="0123456789ABCDEF",
+    )
+
+
+def build_secure_box_registration_request() -> SecureBoxRegistrationRequestMessage:
+    """A synthetic secure box registration per MS_SECURE_BOX_REGISTRATION (23008)."""
+    return SecureBoxRegistrationRequestMessage(
+        header=MESSAGE_HEADER(
+            transaction_code=23008,
+            message_length=42,
+        ),
+        box_id=100,
+    )
+
+
+def build_secure_box_registration_response() -> SecureBoxRegistrationResponseMessage:
+    """A synthetic secure box registration response (23009, 40 bytes)."""
+    return SecureBoxRegistrationResponseMessage(
+        header=MESSAGE_HEADER(
+            transaction_code=23009,
+            message_length=40,
+        ),
+    )
+
+
+def build_box_sign_on_request() -> BoxSignOnRequestMessage:
+    """A synthetic box sign-on request per MS_BOX_SIGN_ON_REQUEST_IN (23000, 60 bytes)."""
+    return BoxSignOnRequestMessage(
+        header=MESSAGE_HEADER(
+            transaction_code=23000,
+            message_length=60,
+        ),
+        box_id=100,
+        broker_id="BR001",
+        session_key="SESSKEY1",
+    )
+
+
+def build_box_sign_on_response() -> BoxSignOnResponseMessage:
+    """A synthetic box sign-on response per MS_BOX_SIGN_ON_REQUEST_OUT (23001, 52 bytes)."""
+    return BoxSignOnResponseMessage(
+        header=MESSAGE_HEADER(
+            transaction_code=23001,
+            message_length=52,
+        ),
+        box_id=100,
+    )
+
+
+def build_box_sign_off() -> BoxSignOffMessage:
+    """A synthetic box sign-off per MS_BOX_SIGN_OFF (20322, 42 bytes)."""
+    return BoxSignOffMessage(
+        header=MESSAGE_HEADER(
+            transaction_code=20322,
+            message_length=42,
+        ),
+        box_id=100,
+    )
+
+
 #: Canonical encoded fixtures keyed by a descriptive name.
 NNF_FIXTURES: dict[str, bytes] = {
     "signon_request": encode(build_signon_request()),
@@ -287,6 +379,13 @@ NNF_FIXTURES: dict[str, bytes] = {
     "download_data_record": encode(build_download_data_record()),
     "direct_frame": build_direct_frame_fixture(),
     "trade_confirmation": encode(build_trade_confirmation()),
+    "gr_request": encode(build_gr_request()),
+    "gr_response": encode(build_gr_response()),
+    "secure_box_registration_request": encode(build_secure_box_registration_request()),
+    "secure_box_registration_response": encode(build_secure_box_registration_response()),
+    "box_sign_on_request": encode(build_box_sign_on_request()),
+    "box_sign_on_response": encode(build_box_sign_on_response()),
+    "box_sign_off": encode(build_box_sign_off()),
 }
 
 

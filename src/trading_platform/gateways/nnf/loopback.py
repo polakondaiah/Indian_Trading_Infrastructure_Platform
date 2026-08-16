@@ -60,9 +60,14 @@ from trading_platform.gateways.nnf.protocol.messages import (
     BcastMboMbpMessage,
     BcastOnlyMbpMessage,
     BcastTickerMessage,
+    BoxSignOffMessage,
+    BoxSignOnRequestMessage,
+    BoxSignOnResponseMessage,
     DownloadDataMessage,
     DownloadHeaderMessage,
     DownloadTrailerMessage,
+    GrRequestMessage,
+    GrResponseMessage,
     HeartbeatMessage,
     MboInfo,
     MbpInfo,
@@ -74,6 +79,7 @@ from trading_platform.gateways.nnf.protocol.messages import (
     OrderErrorMessage,
     OrderModificationConfirmationMessage,
     OrderModificationRejectMessage,
+    SecureBoxRegistrationResponseMessage,
     SignOffOutMessage,
     SignOnMessage,
     TickerIndexInfo,
@@ -349,6 +355,14 @@ class FakeExchangeServer:
             return HeartbeatMessage(
                 header=MESSAGE_HEADER(transaction_code=23506, message_length=40)
             )
+        if transcode == 2400:
+            return self._gr_response(message)
+        if transcode == 23008:
+            return self._secure_box_registration_response(message)
+        if transcode == 23000:
+            return self._box_sign_on_response(message)
+        if transcode == 20322:
+            return self._box_sign_off_response(message)
         if not signed_on:
             return None
         if transcode == 2000:
@@ -397,6 +411,89 @@ class FakeExchangeServer:
             broker_id=request.broker_id,
             branch_id=request.branch_id,
             version_number=request.version_number,
+        )
+
+    def _gr_response(self, message: object) -> GrResponseMessage:
+        """Answer GR_REQUEST (2400) with the allocated gateway connection.
+
+        Mirrors spec Chapter 11: the exchange returns the gateway server
+        address, session key and cryptographic material on the SSL control
+        connection. The loopback exchange reuses its own bound port so the
+        client can reconnect and complete the box login sequence.
+        """
+        request = (
+            message
+            if isinstance(message, GrRequestMessage)
+            else GrRequestMessage(header=MESSAGE_HEADER(transaction_code=2400, message_length=48))
+        )
+        return GrResponseMessage(
+            header=MESSAGE_HEADER(
+                transaction_code=2401,
+                message_length=124,
+                error_code=0,
+            ),
+            box_id=request.box_id,
+            broker_id=request.broker_id,
+            ip_address=self.host,
+            port=self.bound_port,
+            session_key="SESSKEY1",
+            cryptographic_key="0123456789ABCDEF0123456789ABCDEF",
+            cryptographic_iv="0123456789ABCDEF",
+        )
+
+    def _secure_box_registration_response(
+        self, message: object
+    ) -> SecureBoxRegistrationResponseMessage:
+        """Acknowledge SECURE_BOX_REGISTRATION_REQUEST (23008)."""
+        return SecureBoxRegistrationResponseMessage(
+            header=MESSAGE_HEADER(
+                transaction_code=23009,
+                message_length=40,
+                error_code=0,
+            )
+        )
+
+    def _box_sign_on_response(self, message: object) -> BoxSignOnResponseMessage:
+        """Authenticate a box sign-on (23000) against the session key."""
+        request = (
+            message
+            if isinstance(message, BoxSignOnRequestMessage)
+            else BoxSignOnRequestMessage(
+                header=MESSAGE_HEADER(transaction_code=23000, message_length=60)
+            )
+        )
+        if request.session_key and request.session_key != "SESSKEY1":
+            return BoxSignOnResponseMessage(
+                header=MESSAGE_HEADER(
+                    transaction_code=23001,
+                    message_length=52,
+                    error_code=9,  # invalid session key
+                ),
+                box_id=request.box_id,
+            )
+        return BoxSignOnResponseMessage(
+            header=MESSAGE_HEADER(
+                transaction_code=23001,
+                message_length=52,
+                error_code=0,
+            ),
+            box_id=request.box_id,
+        )
+
+    def _box_sign_off_response(self, message: object) -> BoxSignOffMessage:
+        """Echo the box sign-off (20322) when the exchange terminates."""
+        request = (
+            message
+            if isinstance(message, BoxSignOffMessage)
+            else BoxSignOffMessage(header=MESSAGE_HEADER(transaction_code=20322, message_length=42))
+        )
+        return BoxSignOffMessage(
+            header=MESSAGE_HEADER(
+                transaction_code=20322,
+                message_length=42,
+                error_code=0,
+            ),
+            box_id=request.box_id,
         )
 
     def _order_entry_response(self, message: object) -> object:

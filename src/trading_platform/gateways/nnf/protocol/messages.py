@@ -983,6 +983,102 @@ class BcastTickerMessage(BroadcastPacket):
 
 
 # ---------------------------------------------------------------------------
+# Chapter 11 direct interface: MS_GR_REQUEST (2400) / MS_GR_RESPONSE (2401)
+# ---------------------------------------------------------------------------
+
+
+class GrRequestMessage(MessagePacket):
+    """Gateway router request (GR_REQUEST 2400, 48 bytes, spec Ch 11).
+
+    Sent on the SSL/TLS control connection before any trading connection is
+    established. The exchange answers with a gateway server address, session
+    key and cryptographic material in :class:`GrResponseMessage`.
+    """
+
+    box_id: int = 0
+    broker_id: str = ""
+    filler: str = " "
+
+    packet_length: ClassVar[int] = 48
+    transaction_code: ClassVar[int] = 2400
+
+
+class GrResponseMessage(MessagePacket):
+    """Gateway router response (GR_RESPONSE 2401, 124 bytes existing encryption).
+
+    Carries the allocated gateway server IP/port plus the session key and
+    cryptographic key/IV used to encrypt and authenticate every subsequent
+    message on the gateway connection.
+    """
+
+    box_id: int = 0
+    broker_id: str = ""
+    filler: str = " "
+    ip_address: str = ""
+    port: int = 0
+    session_key: str = ""
+    cryptographic_key: str = ""
+    cryptographic_iv: str = ""
+
+    packet_length: ClassVar[int] = 124
+    transaction_code: ClassVar[int] = 2401
+
+
+class SecureBoxRegistrationRequestMessage(MessagePacket):
+    """Secure box registration request (23008, 42 bytes, spec Ch 11)."""
+
+    box_id: int = 0
+
+    packet_length: ClassVar[int] = 42
+    transaction_code: ClassVar[int] = 23008
+
+
+class SecureBoxRegistrationResponseMessage(MessagePacket):
+    """Secure box registration response (23009, 40 bytes, spec Ch 11)."""
+
+    packet_length: ClassVar[int] = 40
+    transaction_code: ClassVar[int] = 23009
+
+
+class BoxSignOnRequestMessage(MessagePacket):
+    """Box sign-on request (23000, 60 bytes, spec Ch 11).
+
+    Authenticates the box using the session key returned in the GR response.
+    """
+
+    box_id: int = 0
+    broker_id: str = ""
+    reserved: str = ""
+    session_key: str = ""
+
+    packet_length: ClassVar[int] = 60
+    transaction_code: ClassVar[int] = 23000
+
+
+class BoxSignOnResponseMessage(MessagePacket):
+    """Box sign-on response (23001, 52 bytes, spec Ch 11)."""
+
+    box_id: int = 0
+    reserved: str = ""
+
+    packet_length: ClassVar[int] = 52
+    transaction_code: ClassVar[int] = 23001
+
+
+class BoxSignOffMessage(MessagePacket):
+    """Box sign-off (20322, 42 bytes, spec Ch 11).
+
+    Sent by the exchange when a connection is terminated (also used by the
+    member to terminate a box connection cleanly).
+    """
+
+    box_id: int = 0
+
+    packet_length: ClassVar[int] = 42
+    transaction_code: ClassVar[int] = 20322
+
+
+# ---------------------------------------------------------------------------
 # Supported transcode map (subset modelled in this phase).
 # ---------------------------------------------------------------------------
 
@@ -1026,10 +1122,18 @@ SUPPORTED_TRANSCODES: dict[int, type[BaseModel]] = {
     7011: DownloadHeaderMessage,
     7021: DownloadDataMessage,
     7031: DownloadTrailerMessage,
-    # Broadcast market data
-    7200: BcastMboMbpMessage,
-    7202: BcastTickerMessage,
-    7208: BcastOnlyMbpMessage,
+     # Broadcast market data
+     7200: BcastMboMbpMessage,
+     7202: BcastTickerMessage,
+     7208: BcastOnlyMbpMessage,
+     # Chapter 11 direct interface login sequence
+     2400: GrRequestMessage,
+     2401: GrResponseMessage,
+     23008: SecureBoxRegistrationRequestMessage,
+     23009: SecureBoxRegistrationResponseMessage,
+     23000: BoxSignOnRequestMessage,
+     23001: BoxSignOnResponseMessage,
+     20322: BoxSignOffMessage,
 }
 
 

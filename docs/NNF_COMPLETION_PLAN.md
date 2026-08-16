@@ -1,0 +1,154 @@
+# NNF Protocol Completion Plan
+
+Goal: bring the platform's NNF protocol implementation to complete coverage of the
+`TP_FO_Trimmed_NNF_PROTOCOL_9.49` specification, verified with unit + integration tests,
+keeping all existing behaviour green. This is the successor to the 10-phase master plan;
+the NNF layer is already faithful for the core order/trade/broadcast path and this plan
+closes every remaining chapter of the spec.
+
+Ground truth: `/tmp/opencode/nnf_protocol.txt` (extracted from
+`TP_FO_Trimmed_NNF_PROTOCOL_9.49_20260522184310.pdf`). Table-of-contents at line ~438;
+`LIST OF TRANSACTION CODES` appendix at line ~13219.
+
+## Current coverage (already implemented, keep unchanged)
+
+| Area | Transcodes | Status |
+|---|---|---|
+| Message header / broadcast header / inner header | MESSAGE_HEADER, BCAST_HEADER | done |
+| Logon / logoff | 2300/2301, 2320/2321, 23506 heartbeat | done |
+| Error / invalid length | 2302, 2322 | done |
+| Order entry / mod / cxl (full MS_OE_REQUEST layout) | 2000, 2040, 2070, 2012/2013 price, 2042/2072 rejects | done |
+| Order responses | 2073, 2074, 2075, 2231 | done |
+| Trade mod / cxl family | 5445, 2287, 2288, 5440, 5441, 2282, 2286, 2223 | done |
+| Trades / trade confirm | 2222, 2212, 2286, 5440/5441 | done |
+| Message download | 7000/7011/7021/7031 | done |
+| Broadcast quotes | 7200 (MBO/MBP), 7208 (only-MBP), 7202 (ticker/index) | done |
+| Trimmed-NNF family | 20000/20040/20060/20070/20073/20074/20075/20222 | done |
+
+## Work items by spec chapter
+
+### Chapter 3 — Logon and Download (partial)
+
+- [ ] `MS_SYSTEM_INFO_REQ` (1600, 44 bytes) / `MS_SYSTEM_INFO_DATA` (1601, 106 bytes)
+  with `ST_MARKET_STATUS` (8B), `ST_EX_MARKET_STATUS` (8B), `ST_PL_MARKET_STATUS` (8B).
+- [ ] `EXCH_PORTFOLIO_REQ` (1775, 44 bytes) / `EXCH_PORTFOLIO_RESP` (1776, 329 bytes:
+  NoOfRecords SHORT@40, MoreRecords CHAR@42, records).
+- [ ] Update Local Database download family:
+  `MS_UPDATE_LOCAL_DATABASE` (7300, 82 bytes), `UPDATE_LOCALDB_HEADER` (7307, 42 bytes),
+  `UPDATE_LOCALDB_DATA` (7304, 80–548 bytes, wrapped in INNER_MESSAGE_HEADER),
+  `UPDATE_LOCALDB_TRAILER` (7308, 42 bytes).
+
+### Chapter 4 — Order and Trade Management (partial)
+
+- [ ] Batch order cancellation (9002).
+- [ ] Kill switch request / response.
+- [ ] Order limit update (interactive).
+
+### Chapter 5 — Spread order and trade management (missing)
+
+- [ ] `MS_SPD_OE_REQUEST` (480 bytes) covering spread order entry (2100), spread order
+  modification (2106/2118), spread order cancel (2124), plus response transcodes.
+- [ ] `MS_SPD_MKT_INFO` (7211) spread market-by-price broadcast.
+- [ ] Spread combination master update broadcast (7307-family spread table 94 area).
+
+### Chapter 6 — 2L/3L order and trade management (missing)
+
+- [ ] 2L/3L order entry via `MS_SPD_OE_REQUEST` (2102, 2104) and responses.
+
+### Chapter 7 — Unsolicited messages (partial)
+
+- [ ] Freeze approve/reject responses.
+- [ ] Order limit update (interactive/broadcast control messages).
+- [ ] Change in trading status message.
+- [ ] Market-wide OI limit messages; member violation messages.
+
+### Chapter 8 — Bhavcopy (missing)
+
+- [ ] `MS_RP_HDR` / `MS_RP_MARKET_STATS` (1833) / `MS_RP_MKT_INDEX` (1834) /
+  `MS_RP_IND_IDX` / `MS_RP_TRAILER` and spread bhavcopy variant.
+
+### Chapter 9 — Broadcast (partial)
+
+- [ ] Compression / sequential packing already handled by BcastPackData envelope — verify.
+- [ ] General message broadcast `MS_BCAST_CONT_MESSAGE` (5294).
+- [ ] System status/parameter change broadcast (7206-family).
+- [ ] `MS_SECURITY_UPDATE_INFO` (7305) security master change, 298 bytes.
+- [ ] `MS_BCAST_INDEX_MSTR_CHG` (7325) and `BCAST_INDEX_MAP_TABLE` (7326).
+- [ ] `MS_INSTRUMENT_UPDATE_INFO` (7324) instrument master change.
+- [ ] `PARTICIPANT_UPDATE_INFO` (7306) participant status change, 84 bytes.
+- [ ] `MS_SECURITY_STATUS_UPDATE_INFO` (7320/7210) security status change, 462 bytes.
+- [ ] Turnover limit exceeded / broker reactivated (9010/9011).
+- [ ] Market status change broadcasts (6511/6521/6531/6541/6571).
+- [ ] Market watch update (7201/17201).
+- [ ] Multiple index broadcast (7203/17203).
+- [ ] Industry index broadcast (7204-family).
+- [ ] Global indices and contracts broadcast.
+- [ ] Spread market-by-price (7211).
+- [ ] Underlying open interest (7130).
+- [ ] Limit price protection ranges (7220).
+- [ ] Reference price broadcast (7338).
+- [ ] Security open message (6013).
+
+### Chapter 10 — Encryption/decryption (missing)
+
+- [ ] Interactive-message encryption/decryption (Chapter 10 methodology) as a pluggable
+  transform on the direct interface (kept optional; no live NSE keys).
+
+### Chapter 11 — Direct interface (missing login sequence)
+
+- [ ] Gateway Router Request (2400) / Response (2401).
+- [ ] Secure Box Registration Request (23008) / Response (23009).
+- [ ] Box Sign On Request (23000) / Response (23001).
+- [ ] User logon with ShowIndex='T' (already partial in loopback).
+- [ ] Box Sign Off (20322).
+- [ ] Sequence ordering + reconnection (DR site reconnect).
+
+### Chapter 12 — Exception handling (partial)
+
+- [ ] Verify `MS_BCAST_CONT_MESSAGE` (5294) doubles as DR-45 outage message.
+
+### Chapter 13 — CM-BM functionalities (missing)
+
+- [ ] Branch order value limit update (5716/5717).
+- [ ] User order value limit update (5730/5731).
+- [ ] Normal order limit update (5732/5733).
+- [ ] Spread order limit update (5771/5772).
+- [ ] Reset userid (5738/5739).
+- [ ] Reset password (5740/5741).
+- [ ] Cancel-on-logout (COL) status (5744/5745).
+- [ ] Trade-modification status (5752/5753), trade-cancellation status (5754/5755).
+- [ ] Unlock user (5427/5428, 5483/5484).
+- [ ] Member-level and user-level kill switch.
+
+### Chapter 14/15 — Give-up / Immediate ack (missing)
+
+- [ ] Give-up approve/reject confirmation (Ch 14).
+- [ ] Immediate order acknowledgement (Ch 15).
+
+## Execution phases (each: implement + unit test + loopback wiring + integration test + gates + commit)
+
+- **Phase A** — Ch 11 direct-interface login: 2400/2401, 23008/23009, 23000/23001, 20322
+  (+ sequence, show-index 'T' user logon, reconnect support).
+- **Phase B** — Ch 3: system info 1600/1601, portfolio 1775/1776, update-LDB 7300/7307/7304/7308.
+- **Phase C** — Ch 4: batch cancel 9002, kill switch, order limit update.
+- **Phase D** — Ch 9 broadcast master data: 7305/7340, 7325/7326, 7324, 7306, 7320/7210,
+  9010/9011, market status 6511/6521/6531/6541/6571, 5294/5295, 7206, 6013, market watch
+  7201/17201, indices 7203/7204, spread MBP 7211, OI 7130, limit protection 7220,
+  reference price 7338 — wired into `market_data/nnf.py`.
+- **Phase E** — Ch 13 CM-BM: 5716/5717, 5730/5731, 5732/5733, 5771/5772, 5738/5739,
+  5740/5741, 5744/5745, 5752/5753, 5754/5755, 5427/5428, 5483/5484, kill switches.
+- **Phase F** — Ch 5/6 spread + 2L/3L: MS_SPD_OE_REQUEST family + 7211 + spread master.
+- **Phase G** — Ch 7/8/10/14/15: freeze, OI/violation, bhavcopy (1833 family), encryption
+  pluggable transform, give-up, immediate ack.
+
+## Gates (run after every phase)
+
+```
+.venv/bin/python -m pytest -q
+.venv/bin/ruff check src tests
+.venv/bin/mypy src
+cd frontend && npm run build
+```
+
+Then update the README NNF-coverage table and commit with message
+`NNF completion: <chapter>/<family> against v9.49 spec`.
