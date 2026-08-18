@@ -49,10 +49,22 @@ from trading_platform.gateways.nnf.protocol.framing import (
 from trading_platform.gateways.nnf.protocol.messages import (
     BCAST_HEADER,
     MESSAGE_HEADER,
+    QUICK_ACK_OC_RESP_TR,
+    QUICK_ACK_OE_RESP_TR,
+    QUICK_ACK_OM_RESP_TR,
+    QUICK_ACK_PM_RESP_TR,
+    QUICK_ACK_SP_CANCEL_RESP_TR,
+    QUICK_ACK_SP_MOD_RESP_TR,
+    QUICK_ACK_SP_RESP_TR,
+    QUICK_ACK_THRL_RESP_TR,
+    QUICK_ACK_TWOL_RESP_TR,
+    TRIMMED_BOARD_LOT_ACK_IN_TR,
     TRIMMED_BOARD_LOT_IN_TR,
+    TRIMMED_ORDER_CANCEL_ACK_IN_TR,
     TRIMMED_ORDER_CANCEL_IN_TR,
     TRIMMED_ORDER_CONFIRMATION_TR,
     TRIMMED_ORDER_CXL_CONFIRMATION_TR,
+    TRIMMED_ORDER_MOD_ACK_IN_TR,
     TRIMMED_ORDER_MOD_CONFIRMATION_TR,
     TRIMMED_ORDER_MOD_IN_TR,
     TRIMMED_ORDER_QUICK_CANCEL_IN_TR,
@@ -96,6 +108,8 @@ from trading_platform.gateways.nnf.protocol.messages import (
     OrderModificationConfirmationMessage,
     OrderModificationRejectMessage,
     PortfolioData,
+    PriceModificationMessage,
+    QuickAckResponseMessage,
     ReportHeaderMessage,
     ReportMarketStatsMessage,
     ReportTrailerMessage,
@@ -451,6 +465,26 @@ class FakeExchangeServer:
             return self._trimmed_order_modification_response(message)
         if transcode == TRIMMED_ORDER_CANCEL_IN_TR:
             return self._trimmed_order_cancellation_response(message)
+        # Chapter 15 immediate-ack requests: respond with the quick ack before
+        # the final confirmation. Requests 20400/20402/20404 share the trimmed
+        # layouts; 20406 is PRICE_MOD; 20408-20416 are MS_SPD_OE_REQUEST.
+        if transcode == TRIMMED_BOARD_LOT_ACK_IN_TR:
+            return self._quick_ack_response(QUICK_ACK_OE_RESP_TR, message)
+        if transcode == TRIMMED_ORDER_MOD_ACK_IN_TR:
+            return self._quick_ack_response(QUICK_ACK_OM_RESP_TR, message)
+        if transcode == TRIMMED_ORDER_CANCEL_ACK_IN_TR:
+            return self._quick_ack_response(QUICK_ACK_OC_RESP_TR, message)
+        if transcode == 20406:
+            return self._quick_ack_response(QUICK_ACK_PM_RESP_TR, message)
+        if transcode in (20408, 20410, 20412, 20414, 20416):
+            response_code = {
+                20408: QUICK_ACK_SP_RESP_TR,
+                20410: QUICK_ACK_TWOL_RESP_TR,
+                20412: QUICK_ACK_THRL_RESP_TR,
+                20414: QUICK_ACK_SP_CANCEL_RESP_TR,
+                20416: QUICK_ACK_SP_MOD_RESP_TR,
+            }[transcode]
+            return self._quick_ack_response(response_code, message)
         if transcode == 5445:
             return self._trade_modification_response(message)
         if transcode == 5440:
@@ -474,6 +508,50 @@ class FakeExchangeServer:
         return None
 
     # ------------------------------------------------------------- responses
+
+    def _quick_ack_response(
+        self, transcode: int, message: object
+    ) -> QuickAckResponseMessage:
+        """Immediate-ack response (MS_ACK_RESPONSE, spec Ch 15).
+
+        Echoes the trader id from the request and the reference value when the
+        request carries one; the exchange sends this before the final
+        confirmation/rejection.
+        """
+        trader_id = 0
+        reference = 0
+        if isinstance(message, TrimmedOrderEntryMessage):
+            trader_id = message.trader_id
+            reference = int(message.nnf_field) & 0xFFFFFFFF
+        elif isinstance(message, TrimmedModCxlMessage):
+            trader_id = message.trader_id
+            reference = int(message.last_activity_reference) & 0xFFFFFFFF
+        elif isinstance(message, PriceModificationMessage):
+            trader_id = getattr(message, "trader_id", 0)
+            reference = self._reference_to_int(getattr(message, "reference", None))
+        elif isinstance(message, SpdOrderEntryMessage):
+            trader_id = message.trader_id
+            reference = message.order_number & 0xFFFFFFFF
+        return QuickAckResponseMessage(
+            transaction_code=transcode,
+            trader_id=trader_id,
+            timestamp=0,
+            reference=reference,
+            error_code=0,
+            message_length=22,
+        )
+
+    @staticmethod
+    def _reference_to_int(reference: object) -> int:
+        """Best-effort conversion of a request reference field to an int."""
+        if isinstance(reference, int):
+            return reference
+        if isinstance(reference, str):
+            try:
+                return int(reference.strip() or "0") & 0xFFFFFFFF
+            except ValueError:
+                return 0
+        return 0
 
     def _signon_response(self, message: object) -> SignOnMessage:
         if isinstance(message, SignOnMessage):

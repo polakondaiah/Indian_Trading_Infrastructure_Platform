@@ -441,6 +441,16 @@ TRIMMED_ORDER_MOD_CONFIRMATION_TR = 20074
 TRIMMED_ORDER_CXL_CONFIRMATION_TR = 20075
 #: Trimmed trade confirmation (Table 140).
 TRIMMED_TRADE_CONFIRMATION_TR = 20222
+#: Immediate-ack response family (Table 102, MS_ACK_RESPONSE).
+QUICK_ACK_OE_RESP_TR = 20401
+QUICK_ACK_OM_RESP_TR = 20403
+QUICK_ACK_OC_RESP_TR = 20405
+QUICK_ACK_PM_RESP_TR = 20407
+QUICK_ACK_SP_RESP_TR = 20409
+QUICK_ACK_TWOL_RESP_TR = 20411
+QUICK_ACK_THRL_RESP_TR = 20413
+QUICK_ACK_SP_CANCEL_RESP_TR = 20415
+QUICK_ACK_SP_MOD_RESP_TR = 20417
 
 
 class TrimmedMessage(BaseModel):
@@ -626,6 +636,24 @@ class TrimmedTradeConfirmationMessage(TrimmedMessage):
     last_activity_reference: int = 0
 
     packet_length: ClassVar[int] = 230
+
+
+class QuickAckResponseMessage(TrimmedMessage):
+    """Immediate-ack response (MS_ACK_RESPONSE, 22 bytes, spec Ch 15).
+
+    Sent immediately when the exchange receives an order-related message on
+    the immediate-ack channel, before the final confirmation/rejection. Field
+    layout per Table 102: TransactionCode at 0, TraderId at 2, TimeStamp at 6,
+    Reference at 14, ErrorCode at 18, MessageLength at 20.
+    """
+
+    trader_id: int = 0
+    timestamp: int = 0
+    reference: int = 0
+    error_code: int = 0
+    message_length: int = 0
+
+    packet_length: ClassVar[int] = 22
 
 
 # ---------------------------------------------------------------------------
@@ -2223,4 +2251,13 @@ TRIMMED_TRANSCODES: dict[int, type[TrimmedMessage]] = {
     TRIMMED_ORDER_MOD_CONFIRMATION_TR: TrimmedOrderResponseMessage,
     TRIMMED_ORDER_CXL_CONFIRMATION_TR: TrimmedOrderResponseMessage,
     TRIMMED_TRADE_CONFIRMATION_TR: TrimmedTradeConfirmationMessage,
+    QUICK_ACK_OE_RESP_TR: QuickAckResponseMessage,
+    QUICK_ACK_OM_RESP_TR: QuickAckResponseMessage,
+    QUICK_ACK_OC_RESP_TR: QuickAckResponseMessage,
+    QUICK_ACK_PM_RESP_TR: QuickAckResponseMessage,
+    QUICK_ACK_SP_RESP_TR: QuickAckResponseMessage,
+    QUICK_ACK_TWOL_RESP_TR: QuickAckResponseMessage,
+    QUICK_ACK_THRL_RESP_TR: QuickAckResponseMessage,
+    QUICK_ACK_SP_CANCEL_RESP_TR: QuickAckResponseMessage,
+    QUICK_ACK_SP_MOD_RESP_TR: QuickAckResponseMessage,
 }

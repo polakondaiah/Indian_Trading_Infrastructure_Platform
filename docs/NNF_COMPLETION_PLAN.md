@@ -136,11 +136,14 @@ Ground truth: `/tmp/opencode/nnf_protocol.txt` (extracted from
 - [x] Unlock user (5427/5428, 5483/5484).
 - [ ] Member-level and user-level kill switch (request only; response modelled via 2062).
 
-### Chapter 14/15 — Give-up / Immediate ack (partial)
+### Chapter 14/15 — Give-up / Immediate ack (implemented)
 
 - [x] Give-up approve/reject confirmation (Ch 14): GIVEUP_RESPONSE 4506/4507
   (ReasonCode + 79-byte GIVEUP), giveup_flag 'A'/'R', loopback push_give_up.
-- [ ] Immediate order acknowledgement (Ch 15).
+- [x] Immediate order acknowledgement (Ch 15): MS_ACK_RESPONSE (22 bytes)
+  responses 20401/20403/20405/20407/20409/20411/20413/20415/20417, and the
+  ack request transcodes 20400/20402/20404/20406/20408-20416 handled by the
+  loopback with a quick ack before the final confirmation.
 
 ## Execution phases (each: implement + unit test + loopback wiring + integration test + gates + commit)
 

@@ -69,7 +69,8 @@ from trading_platform.gateways.nnf.protocol.messages import (
     OrderEntryMessage,
     ParticipantMasterUpdateMessage,
     PortfolioData,
-    PriceModificationMessage,
+PriceModificationMessage,
+    QuickAckResponseMessage,
     ReportHeaderMessage,
     ReportMarketStatsMessage,
     ReportTrailerMessage,
@@ -1152,6 +1153,16 @@ _TRIMMED_TRADE_CONFIRM_RESERVED = [
     (178, 52),  # Reserved CHAR
 ]
 
+#: MS_ACK_RESPONSE (spec Table 102, 22 bytes) — immediate-ack response.
+_ACK_RESPONSE_FIELDS = [
+    _Field("transaction_code", ">h", 2, 0),
+    _Field("trader_id", ">i", 4, 2),
+    _Field("timestamp", ">q", 8, 6),
+    _Field("reference", ">i", 4, 14),
+    _Field("error_code", ">h", 2, 18),
+    _Field("message_length", ">h", 2, 20),
+]
+
 
 #: field-map / packet length / reserved ranges for each trimmed layout.
 _TRIMMED_LAYOUTS: dict[type[TrimmedMessage], tuple[list[_Field], int, list[tuple[int, int]]]] = {
@@ -1174,6 +1185,11 @@ _TRIMMED_LAYOUTS: dict[type[TrimmedMessage], tuple[list[_Field], int, list[tuple
         _TRIMMED_TRADE_CONFIRM_FIELDS,
         230,
         _TRIMMED_TRADE_CONFIRM_RESERVED,
+    ),
+    QuickAckResponseMessage: (
+        _ACK_RESPONSE_FIELDS,
+        22,
+        [],
     ),
 }
 

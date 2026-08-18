@@ -12,6 +12,7 @@ from trading_platform.gateways.nnf.protocol.framing import build_direct_frame
 from trading_platform.gateways.nnf.protocol.messages import (
     BCAST_HEADER,
     MESSAGE_HEADER,
+    QUICK_ACK_OE_RESP_TR,
     TRADE_CANCEL_IN,
     TRADE_MOD_IN,
     TRIMMED_BOARD_LOT_IN_TR,
@@ -65,6 +66,7 @@ from trading_platform.gateways.nnf.protocol.messages import (
     ParticipantMasterUpdateMessage,
     PortfolioData,
     PriceModificationMessage,
+    QuickAckResponseMessage,
     ReportHeaderMessage,
     ReportMarketStatsMessage,
     ReportTrailerMessage,
@@ -1411,6 +1413,18 @@ def build_trimmed_trade_confirmation() -> TrimmedTradeConfirmationMessage:
     )
 
 
+def build_quick_ack_response() -> QuickAckResponseMessage:
+    """A synthetic immediate-ack response per MS_ACK_RESPONSE (20401)."""
+    return QuickAckResponseMessage(
+        transaction_code=QUICK_ACK_OE_RESP_TR,
+        trader_id=10001,
+        timestamp=0,
+        reference=0,
+        error_code=0,
+        message_length=22,
+    )
+
+
 def build_trade_mod_request() -> TradeInquiryMessage:
     """A synthetic trade modification request per MS_TRADE_INQ_DATA (5445)."""
     return TradeInquiryMessage(
@@ -1461,6 +1475,7 @@ NNF_FIXTURES.update(
         "trimmed_mod_request": encode(build_trimmed_mod_request()),
         "trimmed_cancel_request": encode(build_trimmed_cancel_request()),
         "trimmed_trade_confirmation": encode(build_trimmed_trade_confirmation()),
+        "quick_ack_response": encode(build_quick_ack_response()),
         "trade_mod_request": encode(build_trade_mod_request()),
         "trade_cancel_request": encode(build_trade_cancel_request()),
     }

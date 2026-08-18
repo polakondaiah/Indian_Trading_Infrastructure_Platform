@@ -25,10 +25,12 @@ from trading_platform.gateways.nnf.protocol.framing import (
 )
 from trading_platform.gateways.nnf.protocol.messages import (
     MESSAGE_HEADER,
+    QUICK_ACK_OE_RESP_TR,
     DownloadDataMessage,
     DownloadHeaderMessage,
     DownloadTrailerMessage,
     MessageDownloadRequest,
+    QuickAckResponseMessage,
 )
 from trading_platform.gateways.nnf.transport import TcpTransport
 
@@ -162,3 +164,47 @@ class TestDownloadRecord:
         header, message = decode(NNF_FIXTURES["download_request"])
         assert isinstance(message, MessageDownloadRequest)
         assert message.sequence_number == 0
+
+
+class TestQuickAckResponse:
+    def test_quick_ack_round_trip(self) -> None:
+        message = QuickAckResponseMessage(
+            transaction_code=QUICK_ACK_OE_RESP_TR,
+            trader_id=10001,
+            timestamp=123456,
+            reference=42,
+            error_code=0,
+            message_length=22,
+        )
+        raw = encode(message)
+        assert len(raw) == 22
+        transcode, decoded = codec.decode_trimmed(raw)
+        assert transcode == QUICK_ACK_OE_RESP_TR
+        assert isinstance(decoded, QuickAckResponseMessage)
+        assert decoded.trader_id == 10001
+        assert decoded.reference == 42
+
+    def test_quick_ack_layout_offsets(self) -> None:
+        message = QuickAckResponseMessage(
+            transaction_code=QUICK_ACK_OE_RESP_TR,
+            trader_id=0x01020304,
+            timestamp=0x0102030405060708,
+            reference=0x11223344,
+            error_code=0x5566,
+            message_length=22,
+        )
+        raw = encode(message)
+        # TransactionCode SHORT @0, TraderId LONG @2, TimeStamp LL @6,
+        # Reference LONG @14, ErrorCode SHORT @18, MessageLength SHORT @20.
+        assert raw[0:2] == (QUICK_ACK_OE_RESP_TR).to_bytes(2, "big")
+        assert raw[2:6] == bytes.fromhex("01020304")
+        assert raw[6:14] == bytes.fromhex("0102030405060708")
+        assert raw[14:18] == bytes.fromhex("11223344")
+        assert raw[18:20] == bytes.fromhex("5566")
+        assert raw[20:22] == bytes.fromhex("0016")
+
+    def test_quick_ack_fixture(self) -> None:
+        transcode, decoded = codec.decode_trimmed(NNF_FIXTURES["quick_ack_response"])
+        assert transcode == QUICK_ACK_OE_RESP_TR
+        assert isinstance(decoded, QuickAckResponseMessage)
+        assert decoded.message_length == 22
