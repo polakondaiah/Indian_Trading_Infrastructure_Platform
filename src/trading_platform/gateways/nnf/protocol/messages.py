@@ -672,6 +672,238 @@ class PriceModificationMessage(MessagePacket):
 
 
 # ---------------------------------------------------------------------------
+# Chapter 8 bhavcopy report family (1833/11833/1836/1837/1838/1862)
+# ---------------------------------------------------------------------------
+
+
+class ContractDescription(BaseModel):
+    """CONTRACT_DESC (spec Table 27, 28 bytes)."""
+
+    model_config = ConfigDict(validate_assignment=True)
+
+    instrument_name: str = ""
+    symbol: str = ""
+    expiry_date: int = 0
+    strike_price: int = 0
+    option_type: str = ""
+    ca_level: int = 0
+
+
+class MktStatsData(BaseModel):
+    """MKT_STATS_DATA (spec Table 48, 86 bytes)."""
+
+    model_config = ConfigDict(validate_assignment=True)
+
+    contract_desc: ContractDescription = ContractDescription()
+    market_type: int = 0
+    open_price: int = 0
+    high_price: int = 0
+    low_price: int = 0
+    closing_price: int = 0
+    total_quantity_traded: int = 0
+    total_value_traded: float = 0.0
+    previous_close_price: int = 0
+    open_interest: int = 0
+    chg_open_interest: int = 0
+    indicator: str = ""
+
+
+class EnhncdMktStatsData(BaseModel):
+    """ENHNCD_MKT_STATS_DATA (spec Table 48.A, 82 bytes)."""
+
+    model_config = ConfigDict(validate_assignment=True)
+
+    contract_desc: ContractDescription = ContractDescription()
+    market_type: int = 0
+    open_price: int = 0
+    high_price: int = 0
+    low_price: int = 0
+    closing_price: int = 0
+    total_quantity_traded: int = 0
+    total_value_traded: float = 0.0
+    previous_close_price: int = 0
+    open_interest: int = 0
+    chg_open_interest: int = 0
+    indicator: str = ""
+
+
+class ReportHeaderMessage(MessagePacket):
+    """Bhavcopy report header (MS_RP_HDR, spec Table 46, 108 bytes).
+
+    Shared by RPRT_MARKET_STATS_OUT_RPT (1833) and the enhanced variant
+    (11833). MessageType identifies the trading session.
+    """
+
+    message_type: str = ""
+    report_date: int = 0
+    user_type: int = 0
+    broker_id: str = ""
+    firm_name: str = ""
+    trader_number: int = 0
+    trader_name: str = ""
+
+    packet_length: ClassVar[int] = 108
+    transaction_code: ClassVar[int] = 1833
+
+
+class ReportMarketStatsMessage(MessagePacket):
+    """Bhavcopy market statistics (MS_RP_MARKET_STATS, spec Table 47, 388 bytes)."""
+
+    message_type: str = ""
+    number_of_records: int = 0
+    mkt_stats: list[MktStatsData] = []
+
+    packet_length: ClassVar[int] = 388
+    transaction_code: ClassVar[int] = 1833
+
+
+class EnhncdReportMarketStatsMessage(MessagePacket):
+    """Enhanced bhavcopy statistics (ENHNCD_MS_RP_MARKET_STATS, Table 47.A, 372 bytes)."""
+
+    message_type: str = ""
+    number_of_records: int = 0
+    mkt_stats: list[EnhncdMktStatsData] = []
+
+    packet_length: ClassVar[int] = 372
+    transaction_code: ClassVar[int] = 11833
+
+
+class ReportTrailerMessage(MessagePacket):
+    """Bhavcopy trailer (MS_RP_TRAILER, spec Table 55, 46 bytes).
+
+    Shared by transcodes 1833/11833.
+    """
+
+    message_type: str = ""
+    number_of_packets: int = 0
+
+    packet_length: ClassVar[int] = 46
+    transaction_code: ClassVar[int] = 1833
+
+
+class MktIndexReportMessage(MessagePacket):
+    """Market index report (MKT_IDX_RPT_DATA, spec Tables 49/50, 66 bytes)."""
+
+    message_type: str = ""
+    index_name: str = ""
+    opening: int = 0
+    high: int = 0
+    low: int = 0
+    closing: int = 0
+    start: int = 0
+
+    packet_length: ClassVar[int] = 66
+    transaction_code: ClassVar[int] = 1836
+
+
+class IndustryIndexData(BaseModel):
+    """INDUSTRY_INDEX (spec Table 52, 35 bytes)."""
+
+    model_config = ConfigDict(validate_assignment=True)
+
+    industry_name: str = ""
+    opening: int = 0
+    high: int = 0
+    low: int = 0
+    closing: int = 0
+    start: int = 0
+
+
+class IndustryIndexReportMessage(MessagePacket):
+    """Industry index report (IND_IDX_RPT_DATA, spec Tables 51/52, 394 bytes)."""
+
+    message_type: str = ""
+    number_of_records: int = 0
+    industries: list[IndustryIndexData] = []
+
+    packet_length: ClassVar[int] = 394
+    transaction_code: ClassVar[int] = 1837
+
+
+class SectorIndexData(BaseModel):
+    """INDEX_DATA (spec Table 54, 19 bytes)."""
+
+    model_config = ConfigDict(validate_assignment=True)
+
+    sector_name: str = ""
+    index_value: int = 0
+
+
+class SectorIndexReportMessage(MessagePacket):
+    """Sector index report (SECT_IDX_RPT_DATA, spec Tables 53/54, 248 bytes)."""
+
+    message_type: str = ""
+    industry_name: str = ""
+    number_of_records: int = 0
+    sectors: list[SectorIndexData] = []
+
+    packet_length: ClassVar[int] = 248
+    transaction_code: ClassVar[int] = 1838
+
+
+class SpdReportHeaderMessage(MessagePacket):
+    """Spread bhavcopy header (RP_HDR via SPD_BC_JRNL_VCT_MSG, spec Table 56, 108 bytes)."""
+
+    message_type: str = ""
+    org_scope: str = ""
+    report_date: int = 0
+    user_type: int = 0
+    broker_number: str = ""
+    broker_name: str = ""
+    trader_number: int = 0
+    trader_name: str = ""
+
+    packet_length: ClassVar[int] = 108
+    transaction_code: ClassVar[int] = 1862
+
+
+class SpdStatsData(BaseModel):
+    """SPD_STATS_DATA (spec Table 58, 78 bytes)."""
+
+    model_config = ConfigDict(validate_assignment=True)
+
+    market_type: int = 0
+    instrument_name1: str = ""
+    symbol1: str = ""
+    expiry_date1: int = 0
+    strike_price1: int = 0
+    option_type1: str = ""
+    ca_level1: int = 0
+    instrument_name2: str = ""
+    symbol2: str = ""
+    expiry_date2: int = 0
+    strike_price2: int = 0
+    option_type2: str = ""
+    ca_level2: int = 0
+    open_pd: int = 0
+    high_pd: int = 0
+    low_pd: int = 0
+    last_traded_pd: int = 0
+    no_of_contracts_traded: int = 0
+
+
+class SpdReportMarketStatsMessage(MessagePacket):
+    """Spread bhavcopy statistics (RP_SPD_MKT_STATS, spec Table 57, 278 bytes)."""
+
+    message_type: str = ""
+    number_of_records: int = 0
+    records: list[SpdStatsData] = []
+
+    packet_length: ClassVar[int] = 278
+    transaction_code: ClassVar[int] = 1862
+
+
+class SpdReportTrailerMessage(MessagePacket):
+    """Spread bhavcopy trailer (RP_TRAILER via 1862, spec Table 59, 46 bytes)."""
+
+    message_type: str = ""
+    number_of_packets: int = 0
+
+    packet_length: ClassVar[int] = 46
+    transaction_code: ClassVar[int] = 1862
+
+
+# ---------------------------------------------------------------------------
 # MS_SIGNOFF / SIGNOFF_OUT (spec, transcodes 2320/2321)
 # ---------------------------------------------------------------------------
 
@@ -1916,6 +2148,13 @@ SUPPORTED_TRANSCODES: dict[int, type[BaseModel]] = {
      5428: UserAddrUnlockConfirmMessage,
      5483: UserAddrUnlockConfirmMessage,
      5484: UserAddrUnlockConfirmMessage,
+     # Chapter 8 bhavcopy report family
+     1833: ReportHeaderMessage,
+     11833: EnhncdReportMarketStatsMessage,
+     1836: MktIndexReportMessage,
+     1837: IndustryIndexReportMessage,
+     1838: SectorIndexReportMessage,
+     1862: SpdReportHeaderMessage,
 }
 
 

@@ -36,11 +36,14 @@ from trading_platform.gateways.nnf.protocol.messages import (
     BroadcastVctMessage,
     ColUserStatusChangeRequest,
     ColUserStatusChangeResponse,
+    ContractDescription,
     DownloadDataMessage,
     DownloadHeaderMessage,
     DownloadTrailerMessage,
     EnhancedSpdMbpLevel,
     EnhancedSpreadMbpMessage,
+    EnhncdMktStatsData,
+    EnhncdReportMarketStatsMessage,
     ErrorResponseMessage,
     ExchangePortfolioRequestMessage,
     ExchangePortfolioResponseMessage,
@@ -48,6 +51,8 @@ from trading_platform.gateways.nnf.protocol.messages import (
     GrRequestMessage,
     GrResponseMessage,
     HeartbeatMessage,
+    IndustryIndexData,
+    IndustryIndexReportMessage,
     InstrumentMasterUpdateMessage,
     InvalidMessageLengthResponseMessage,
     MarketStatus,
@@ -56,14 +61,21 @@ from trading_platform.gateways.nnf.protocol.messages import (
     MbpInformation,
     MessageDownloadRequest,
     MessagePacket,
+    MktIndexReportMessage,
+    MktStatsData,
     NormalOrderLimitUpdateMessage,
     OnlyMbpData,
     OrderEntryMessage,
     ParticipantMasterUpdateMessage,
     PortfolioData,
     PriceModificationMessage,
+    ReportHeaderMessage,
+    ReportMarketStatsMessage,
+    ReportTrailerMessage,
     ResetUserPasswordMessage,
     SecInfo,
+    SectorIndexData,
+    SectorIndexReportMessage,
     SecureBoxRegistrationRequestMessage,
     SecureBoxRegistrationResponseMessage,
     SecurityMasterUpdateMessage,
@@ -74,6 +86,10 @@ from trading_platform.gateways.nnf.protocol.messages import (
     SpdLegInfo,
     SpdMbpLevel,
     SpdOrderEntryMessage,
+    SpdReportHeaderMessage,
+    SpdReportMarketStatsMessage,
+    SpdReportTrailerMessage,
+    SpdStatsData,
     SpdTotalOrderVolume,
     SpreadCombinationMasterUpdateMessage,
     SpreadMbpMessage,
@@ -2093,6 +2109,492 @@ def decode_enhanced_spread_mbp(raw: bytes, header: BCAST_HEADER) -> EnhancedSpre
     )
 
 
+# ---------------------------------------------------------------------------
+# Chapter 8 bhavcopy report family
+# ---------------------------------------------------------------------------
+
+
+def _encode_contract_description(desc: ContractDescription) -> bytes:
+    buffer = bytearray(b"\x00" * 28)
+    buffer[0:6] = _pad_ascii(desc.instrument_name, 6)
+    buffer[6:16] = _pad_ascii(desc.symbol, 10)
+    struct.pack_into(">i", buffer, 16, desc.expiry_date)
+    struct.pack_into(">i", buffer, 20, desc.strike_price)
+    buffer[24:26] = _pad_ascii(desc.option_type, 2)
+    struct.pack_into(">h", buffer, 26, desc.ca_level)
+    return bytes(buffer)
+
+
+def _decode_contract_description(raw: bytes, offset: int) -> ContractDescription:
+    return ContractDescription(
+        instrument_name=_unpad_ascii(raw[offset : offset + 6]),
+        symbol=_unpad_ascii(raw[offset + 6 : offset + 16]),
+        expiry_date=struct.unpack_from(">i", raw, offset + 16)[0],
+        strike_price=struct.unpack_from(">i", raw, offset + 20)[0],
+        option_type=_unpad_ascii(raw[offset + 24 : offset + 26]),
+        ca_level=struct.unpack_from(">h", raw, offset + 26)[0],
+    )
+
+
+def _encode_mkt_stats(record: MktStatsData) -> bytes:
+    buffer = bytearray(b"\x00" * 86)
+    buffer[0:28] = _encode_contract_description(record.contract_desc)
+    struct.pack_into(">h", buffer, 28, record.market_type)
+    struct.pack_into(">i", buffer, 30, record.open_price)
+    struct.pack_into(">i", buffer, 34, record.high_price)
+    struct.pack_into(">i", buffer, 38, record.low_price)
+    struct.pack_into(">i", buffer, 42, record.closing_price)
+    struct.pack_into(">q", buffer, 46, record.total_quantity_traded)
+    struct.pack_into(">d", buffer, 54, record.total_value_traded)
+    struct.pack_into(">i", buffer, 62, record.previous_close_price)
+    struct.pack_into(">q", buffer, 66, record.open_interest)
+    struct.pack_into(">q", buffer, 74, record.chg_open_interest)
+    buffer[82:86] = _pad_ascii(record.indicator, 4)
+    return bytes(buffer)
+
+
+def _decode_mkt_stats(raw: bytes, offset: int) -> MktStatsData:
+    return MktStatsData(
+        contract_desc=_decode_contract_description(raw, offset),
+        market_type=struct.unpack_from(">h", raw, offset + 28)[0],
+        open_price=struct.unpack_from(">i", raw, offset + 30)[0],
+        high_price=struct.unpack_from(">i", raw, offset + 34)[0],
+        low_price=struct.unpack_from(">i", raw, offset + 38)[0],
+        closing_price=struct.unpack_from(">i", raw, offset + 42)[0],
+        total_quantity_traded=struct.unpack_from(">q", raw, offset + 46)[0],
+        total_value_traded=struct.unpack_from(">d", raw, offset + 54)[0],
+        previous_close_price=struct.unpack_from(">i", raw, offset + 62)[0],
+        open_interest=struct.unpack_from(">q", raw, offset + 66)[0],
+        chg_open_interest=struct.unpack_from(">q", raw, offset + 74)[0],
+        indicator=_unpad_ascii(raw[offset + 82 : offset + 86]),
+    )
+
+
+def _encode_enhncd_mkt_stats(record: EnhncdMktStatsData) -> bytes:
+    buffer = bytearray(b"\x00" * 82)
+    buffer[0:28] = _encode_contract_description(record.contract_desc)
+    struct.pack_into(">h", buffer, 28, record.market_type)
+    struct.pack_into(">i", buffer, 30, record.open_price)
+    struct.pack_into(">i", buffer, 34, record.high_price)
+    struct.pack_into(">i", buffer, 38, record.low_price)
+    struct.pack_into(">i", buffer, 42, record.closing_price)
+    struct.pack_into(">I", buffer, 46, record.total_quantity_traded)
+    struct.pack_into(">d", buffer, 50, record.total_value_traded)
+    struct.pack_into(">i", buffer, 58, record.previous_close_price)
+    struct.pack_into(">q", buffer, 62, record.open_interest)
+    struct.pack_into(">q", buffer, 70, record.chg_open_interest)
+    buffer[78:82] = _pad_ascii(record.indicator, 4)
+    return bytes(buffer)
+
+
+def _decode_enhncd_mkt_stats(raw: bytes, offset: int) -> EnhncdMktStatsData:
+    return EnhncdMktStatsData(
+        contract_desc=_decode_contract_description(raw, offset),
+        market_type=struct.unpack_from(">h", raw, offset + 28)[0],
+        open_price=struct.unpack_from(">i", raw, offset + 30)[0],
+        high_price=struct.unpack_from(">i", raw, offset + 34)[0],
+        low_price=struct.unpack_from(">i", raw, offset + 38)[0],
+        closing_price=struct.unpack_from(">i", raw, offset + 42)[0],
+        total_quantity_traded=struct.unpack_from(">I", raw, offset + 46)[0],
+        total_value_traded=struct.unpack_from(">d", raw, offset + 50)[0],
+        previous_close_price=struct.unpack_from(">i", raw, offset + 58)[0],
+        open_interest=struct.unpack_from(">q", raw, offset + 62)[0],
+        chg_open_interest=struct.unpack_from(">q", raw, offset + 70)[0],
+        indicator=_unpad_ascii(raw[offset + 78 : offset + 82]),
+    )
+
+
+def encode_report_header(message: ReportHeaderMessage) -> bytes:
+    buffer = bytearray(b"\x00" * 108)
+    buffer[:_HEADER_SIZE] = encode_header(message.build_header())
+    buffer[40:41] = _pad_ascii(message.message_type, 1)
+    struct.pack_into(">i", buffer, 41, message.report_date)
+    struct.pack_into(">h", buffer, 45, message.user_type)
+    buffer[47:52] = _pad_ascii(message.broker_id, 5)
+    buffer[52:77] = _pad_ascii(message.firm_name, 25)
+    struct.pack_into(">i", buffer, 77, message.trader_number)
+    buffer[81:107] = _pad_ascii(message.trader_name, 26)
+    return bytes(buffer)
+
+
+def decode_report_header(raw: bytes, header: MESSAGE_HEADER) -> ReportHeaderMessage:
+    if len(raw) < 108:
+        raise ValueError(f"MS_RP_HDR too short: {len(raw)}")
+    return ReportHeaderMessage(
+        header=header,
+        message_type=_unpad_ascii(raw[40:41]),
+        report_date=struct.unpack_from(">i", raw, 41)[0],
+        user_type=struct.unpack_from(">h", raw, 45)[0],
+        broker_id=_unpad_ascii(raw[47:52]),
+        firm_name=_unpad_ascii(raw[52:77]),
+        trader_number=struct.unpack_from(">i", raw, 77)[0],
+        trader_name=_unpad_ascii(raw[81:107]),
+    )
+
+
+def encode_report_market_stats(message: ReportMarketStatsMessage) -> bytes:
+    buffer = bytearray(b"\x00" * 388)
+    buffer[:_HEADER_SIZE] = encode_header(message.build_header())
+    buffer[40:41] = _pad_ascii(message.message_type, 1)
+    struct.pack_into(">h", buffer, 42, message.number_of_records)
+    for index in range(4):
+        record = (
+            message.mkt_stats[index] if index < len(message.mkt_stats) else MktStatsData()
+        )
+        buffer[44 + index * 86 : 44 + (index + 1) * 86] = _encode_mkt_stats(record)
+    return bytes(buffer)
+
+
+def decode_report_market_stats(
+    raw: bytes, header: MESSAGE_HEADER
+) -> ReportMarketStatsMessage:
+    if len(raw) < 388:
+        raise ValueError(f"MS_RP_MARKET_STATS too short: {len(raw)}")
+    number_of_records = struct.unpack_from(">h", raw, 42)[0]
+    records = [
+        _decode_mkt_stats(raw, 44 + index * 86)
+        for index in range(min(number_of_records, 4))
+    ]
+    return ReportMarketStatsMessage(
+        header=header,
+        message_type=_unpad_ascii(raw[40:41]),
+        number_of_records=number_of_records,
+        mkt_stats=records,
+    )
+
+
+def encode_enhncd_report_market_stats(
+    message: EnhncdReportMarketStatsMessage,
+) -> bytes:
+    buffer = bytearray(b"\x00" * 372)
+    buffer[:_HEADER_SIZE] = encode_header(message.build_header())
+    buffer[40:41] = _pad_ascii(message.message_type, 1)
+    struct.pack_into(">h", buffer, 42, message.number_of_records)
+    for index in range(4):
+        record = (
+            message.mkt_stats[index]
+            if index < len(message.mkt_stats)
+            else EnhncdMktStatsData()
+        )
+        buffer[44 + index * 82 : 44 + (index + 1) * 82] = _encode_enhncd_mkt_stats(record)
+    return bytes(buffer)
+
+
+def decode_enhncd_report_market_stats(
+    raw: bytes, header: MESSAGE_HEADER
+) -> EnhncdReportMarketStatsMessage:
+    if len(raw) < 372:
+        raise ValueError(f"ENHNCD_MS_RP_MARKET_STATS too short: {len(raw)}")
+    number_of_records = struct.unpack_from(">h", raw, 42)[0]
+    records = [
+        _decode_enhncd_mkt_stats(raw, 44 + index * 82)
+        for index in range(min(number_of_records, 4))
+    ]
+    return EnhncdReportMarketStatsMessage(
+        header=header,
+        message_type=_unpad_ascii(raw[40:41]),
+        number_of_records=number_of_records,
+        mkt_stats=records,
+    )
+
+
+def encode_report_trailer(message: ReportTrailerMessage) -> bytes:
+    buffer = bytearray(b"\x00" * 46)
+    buffer[:_HEADER_SIZE] = encode_header(message.build_header())
+    buffer[40:41] = _pad_ascii(message.message_type, 1)
+    struct.pack_into(">i", buffer, 41, message.number_of_packets)
+    return bytes(buffer)
+
+
+def decode_report_trailer(raw: bytes, header: MESSAGE_HEADER) -> ReportTrailerMessage:
+    if len(raw) < 46:
+        raise ValueError(f"MS_RP_TRAILER too short: {len(raw)}")
+    return ReportTrailerMessage(
+        header=header,
+        message_type=_unpad_ascii(raw[40:41]),
+        number_of_packets=struct.unpack_from(">i", raw, 41)[0],
+    )
+
+
+def encode_mkt_index_report(message: MktIndexReportMessage) -> bytes:
+    buffer = bytearray(b"\x00" * 66)
+    buffer[:_HEADER_SIZE] = encode_header(message.build_header())
+    buffer[40:41] = _pad_ascii(message.message_type, 1)
+    buffer[41:56] = _pad_ascii(message.index_name, 15)
+    struct.pack_into(
+        ">hhhhh",
+        buffer,
+        56,
+        message.opening,
+        message.high,
+        message.low,
+        message.closing,
+        message.start,
+    )
+    return bytes(buffer)
+
+
+def decode_mkt_index_report(raw: bytes, header: MESSAGE_HEADER) -> MktIndexReportMessage:
+    if len(raw) < 66:
+        raise ValueError(f"MKT_IDX_RPT_DATA too short: {len(raw)}")
+    opening, high, low, closing, start = struct.unpack_from(">hhhhh", raw, 56)
+    return MktIndexReportMessage(
+        header=header,
+        message_type=_unpad_ascii(raw[40:41]),
+        index_name=_unpad_ascii(raw[41:56]),
+        opening=opening,
+        high=high,
+        low=low,
+        closing=closing,
+        start=start,
+    )
+
+
+def _encode_industry_index(record: IndustryIndexData) -> bytes:
+    buffer = bytearray(b"\x00" * 35)
+    buffer[0:15] = _pad_ascii(record.industry_name, 15)
+    struct.pack_into(
+        ">iiiii", buffer, 15, record.opening, record.high, record.low, record.closing, record.start
+    )
+    return bytes(buffer)
+
+
+def _decode_industry_index(raw: bytes, offset: int) -> IndustryIndexData:
+    opening, high, low, closing, start = struct.unpack_from(">iiiii", raw, offset + 15)
+    return IndustryIndexData(
+        industry_name=_unpad_ascii(raw[offset : offset + 15]),
+        opening=opening,
+        high=high,
+        low=low,
+        closing=closing,
+        start=start,
+    )
+
+
+def encode_industry_index_report(message: IndustryIndexReportMessage) -> bytes:
+    buffer = bytearray(b"\x00" * 394)
+    buffer[:_HEADER_SIZE] = encode_header(message.build_header())
+    buffer[40:41] = _pad_ascii(message.message_type, 1)
+    struct.pack_into(">h", buffer, 42, message.number_of_records)
+    for index in range(10):
+        record = (
+            message.industries[index]
+            if index < len(message.industries)
+            else IndustryIndexData()
+        )
+        buffer[44 + index * 35 : 44 + (index + 1) * 35] = _encode_industry_index(record)
+    return bytes(buffer)
+
+
+def decode_industry_index_report(
+    raw: bytes, header: MESSAGE_HEADER
+) -> IndustryIndexReportMessage:
+    if len(raw) < 394:
+        raise ValueError(f"IND_IDX_RPT_DATA too short: {len(raw)}")
+    number_of_records = struct.unpack_from(">h", raw, 42)[0]
+    industries = [
+        _decode_industry_index(raw, 44 + index * 35)
+        for index in range(min(number_of_records, 10))
+    ]
+    return IndustryIndexReportMessage(
+        header=header,
+        message_type=_unpad_ascii(raw[40:41]),
+        number_of_records=number_of_records,
+        industries=industries,
+    )
+
+
+def _encode_sector_index(record: SectorIndexData) -> bytes:
+    buffer = bytearray(b"\x00" * 19)
+    buffer[0:15] = _pad_ascii(record.sector_name, 15)
+    struct.pack_into(">i", buffer, 15, record.index_value)
+    return bytes(buffer)
+
+
+def _decode_sector_index(raw: bytes, offset: int) -> SectorIndexData:
+    return SectorIndexData(
+        sector_name=_unpad_ascii(raw[offset : offset + 15]),
+        index_value=struct.unpack_from(">i", raw, offset + 15)[0],
+    )
+
+
+def encode_sector_index_report(message: SectorIndexReportMessage) -> bytes:
+    buffer = bytearray(b"\x00" * 248)
+    buffer[:_HEADER_SIZE] = encode_header(message.build_header())
+    buffer[40:41] = _pad_ascii(message.message_type, 1)
+    buffer[41:56] = _pad_ascii(message.industry_name, 15)
+    struct.pack_into(">h", buffer, 56, message.number_of_records)
+    for index in range(10):
+        record = (
+            message.sectors[index] if index < len(message.sectors) else SectorIndexData()
+        )
+        buffer[58 + index * 19 : 58 + (index + 1) * 19] = _encode_sector_index(record)
+    return bytes(buffer)
+
+
+def decode_sector_index_report(
+    raw: bytes, header: MESSAGE_HEADER
+) -> SectorIndexReportMessage:
+    if len(raw) < 248:
+        raise ValueError(f"SECT_IDX_RPT_DATA too short: {len(raw)}")
+    number_of_records = struct.unpack_from(">h", raw, 56)[0]
+    sectors = [
+        _decode_sector_index(raw, 58 + index * 19)
+        for index in range(min(number_of_records, 10))
+    ]
+    return SectorIndexReportMessage(
+        header=header,
+        message_type=_unpad_ascii(raw[40:41]),
+        industry_name=_unpad_ascii(raw[41:56]),
+        number_of_records=number_of_records,
+        sectors=sectors,
+    )
+
+
+def _encode_spd_stats(record: SpdStatsData) -> bytes:
+    buffer = bytearray(b"\x00" * 78)
+    struct.pack_into(">h", buffer, 0, record.market_type)
+    buffer[2:8] = _pad_ascii(record.instrument_name1, 6)
+    buffer[8:18] = _pad_ascii(record.symbol1, 10)
+    struct.pack_into(">i", buffer, 18, record.expiry_date1)
+    struct.pack_into(">i", buffer, 22, record.strike_price1)
+    buffer[26:28] = _pad_ascii(record.option_type1, 2)
+    struct.pack_into(">h", buffer, 28, record.ca_level1)
+    buffer[30:36] = _pad_ascii(record.instrument_name2, 6)
+    buffer[36:46] = _pad_ascii(record.symbol2, 10)
+    struct.pack_into(">i", buffer, 46, record.expiry_date2)
+    struct.pack_into(">i", buffer, 50, record.strike_price2)
+    buffer[54:56] = _pad_ascii(record.option_type2, 2)
+    struct.pack_into(">h", buffer, 56, record.ca_level2)
+    struct.pack_into(">i", buffer, 58, record.open_pd)
+    struct.pack_into(">i", buffer, 62, record.high_pd)
+    struct.pack_into(">i", buffer, 66, record.low_pd)
+    struct.pack_into(">i", buffer, 70, record.last_traded_pd)
+    struct.pack_into(">i", buffer, 74, record.no_of_contracts_traded)
+    return bytes(buffer)
+
+
+def _decode_spd_stats(raw: bytes, offset: int) -> SpdStatsData:
+    return SpdStatsData(
+        market_type=struct.unpack_from(">h", raw, offset)[0],
+        instrument_name1=_unpad_ascii(raw[offset + 2 : offset + 8]),
+        symbol1=_unpad_ascii(raw[offset + 8 : offset + 18]),
+        expiry_date1=struct.unpack_from(">i", raw, offset + 18)[0],
+        strike_price1=struct.unpack_from(">i", raw, offset + 22)[0],
+        option_type1=_unpad_ascii(raw[offset + 26 : offset + 28]),
+        ca_level1=struct.unpack_from(">h", raw, offset + 28)[0],
+        instrument_name2=_unpad_ascii(raw[offset + 30 : offset + 36]),
+        symbol2=_unpad_ascii(raw[offset + 36 : offset + 46]),
+        expiry_date2=struct.unpack_from(">i", raw, offset + 46)[0],
+        strike_price2=struct.unpack_from(">i", raw, offset + 50)[0],
+        option_type2=_unpad_ascii(raw[offset + 54 : offset + 56]),
+        ca_level2=struct.unpack_from(">h", raw, offset + 56)[0],
+        open_pd=struct.unpack_from(">i", raw, offset + 58)[0],
+        high_pd=struct.unpack_from(">i", raw, offset + 62)[0],
+        low_pd=struct.unpack_from(">i", raw, offset + 66)[0],
+        last_traded_pd=struct.unpack_from(">i", raw, offset + 70)[0],
+        no_of_contracts_traded=struct.unpack_from(">i", raw, offset + 74)[0],
+    )
+
+
+def encode_spd_report_header(message: SpdReportHeaderMessage) -> bytes:
+    buffer = bytearray(b"\x00" * 108)
+    buffer[:_HEADER_SIZE] = encode_header(message.build_header())
+    buffer[40:41] = _pad_ascii(message.message_type, 1)
+    buffer[41:42] = _pad_ascii(message.org_scope, 1)
+    struct.pack_into(">i", buffer, 42, message.report_date)
+    struct.pack_into(">h", buffer, 46, message.user_type)
+    buffer[48:53] = _pad_ascii(message.broker_number, 5)
+    buffer[53:78] = _pad_ascii(message.broker_name, 25)
+    struct.pack_into(">i", buffer, 78, message.trader_number)
+    buffer[82:108] = _pad_ascii(message.trader_name, 26)
+    return bytes(buffer)
+
+
+def decode_spd_report_header(raw: bytes, header: MESSAGE_HEADER) -> SpdReportHeaderMessage:
+    if len(raw) < 108:
+        raise ValueError(f"RP_HDR too short: {len(raw)}")
+    return SpdReportHeaderMessage(
+        header=header,
+        message_type=_unpad_ascii(raw[40:41]),
+        org_scope=_unpad_ascii(raw[41:42]),
+        report_date=struct.unpack_from(">i", raw, 42)[0],
+        user_type=struct.unpack_from(">h", raw, 46)[0],
+        broker_number=_unpad_ascii(raw[48:53]),
+        broker_name=_unpad_ascii(raw[53:78]),
+        trader_number=struct.unpack_from(">i", raw, 78)[0],
+        trader_name=_unpad_ascii(raw[82:108]),
+    )
+
+
+def encode_spd_report_market_stats(message: SpdReportMarketStatsMessage) -> bytes:
+    buffer = bytearray(b"\x00" * 278)
+    buffer[:_HEADER_SIZE] = encode_header(message.build_header())
+    buffer[40:41] = _pad_ascii(message.message_type, 1)
+    struct.pack_into(">h", buffer, 42, message.number_of_records)
+    for index in range(3):
+        record = (
+            message.records[index] if index < len(message.records) else SpdStatsData()
+        )
+        buffer[44 + index * 78 : 44 + (index + 1) * 78] = _encode_spd_stats(record)
+    return bytes(buffer)
+
+
+def decode_spd_report_market_stats(
+    raw: bytes, header: MESSAGE_HEADER
+) -> SpdReportMarketStatsMessage:
+    if len(raw) < 278:
+        raise ValueError(f"RP_SPD_MKT_STATS too short: {len(raw)}")
+    number_of_records = struct.unpack_from(">h", raw, 42)[0]
+    records = [
+        _decode_spd_stats(raw, 44 + index * 78)
+        for index in range(min(number_of_records, 3))
+    ]
+    return SpdReportMarketStatsMessage(
+        header=header,
+        message_type=_unpad_ascii(raw[40:41]),
+        number_of_records=number_of_records,
+        records=records,
+    )
+
+
+def encode_spd_report_trailer(message: SpdReportTrailerMessage) -> bytes:
+    buffer = bytearray(b"\x00" * 46)
+    buffer[:_HEADER_SIZE] = encode_header(message.build_header())
+    buffer[40:41] = _pad_ascii(message.message_type, 1)
+    struct.pack_into(">i", buffer, 41, message.number_of_packets)
+    return bytes(buffer)
+
+
+def decode_spd_report_trailer(raw: bytes, header: MESSAGE_HEADER) -> SpdReportTrailerMessage:
+    if len(raw) < 46:
+        raise ValueError(f"RP_TRAILER too short: {len(raw)}")
+    return SpdReportTrailerMessage(
+        header=header,
+        message_type=_unpad_ascii(raw[40:41]),
+        number_of_packets=struct.unpack_from(">i", raw, 41)[0],
+    )
+
+
+def validate_bhavcopy_layout() -> None:
+    """Assert Chapter 8 bhavcopy packet length invariants."""
+    assert ReportHeaderMessage.packet_length == 108
+    assert ReportMarketStatsMessage.packet_length == 388
+    assert 40 + 1 + 1 + 2 + 4 * 86 == 388
+    assert EnhncdReportMarketStatsMessage.packet_length == 372
+    assert 40 + 1 + 1 + 2 + 4 * 82 == 372
+    assert ReportTrailerMessage.packet_length == 46
+    assert MktIndexReportMessage.packet_length == 66
+    assert IndustryIndexReportMessage.packet_length == 394
+    assert 40 + 1 + 1 + 2 + 10 * 35 == 394
+    assert SectorIndexReportMessage.packet_length == 248
+    assert 40 + 1 + 15 + 2 + 10 * 19 == 248
+    assert SpdReportHeaderMessage.packet_length == 108
+    assert SpdReportMarketStatsMessage.packet_length == 278
+    assert 40 + 1 + 1 + 2 + 3 * 78 == 278
+    assert SpdReportTrailerMessage.packet_length == 46
+
+
 def validate_spd_mbp_layout() -> None:
     """Assert spread MBP packet length invariants (spec Tables 94/94_A/95/96/97).
 
@@ -2914,6 +3416,26 @@ class NNFCodec:
     def encode(self, message: object) -> bytes:
         if isinstance(message, SignOnMessage):
             return encode_signon(message)
+        if isinstance(message, ReportHeaderMessage):
+            return encode_report_header(message)
+        if isinstance(message, ReportMarketStatsMessage):
+            return encode_report_market_stats(message)
+        if isinstance(message, EnhncdReportMarketStatsMessage):
+            return encode_enhncd_report_market_stats(message)
+        if isinstance(message, ReportTrailerMessage):
+            return encode_report_trailer(message)
+        if isinstance(message, MktIndexReportMessage):
+            return encode_mkt_index_report(message)
+        if isinstance(message, IndustryIndexReportMessage):
+            return encode_industry_index_report(message)
+        if isinstance(message, SectorIndexReportMessage):
+            return encode_sector_index_report(message)
+        if isinstance(message, SpdReportHeaderMessage):
+            return encode_spd_report_header(message)
+        if isinstance(message, SpdReportMarketStatsMessage):
+            return encode_spd_report_market_stats(message)
+        if isinstance(message, SpdReportTrailerMessage):
+            return encode_spd_report_trailer(message)
         if isinstance(message, SpdOrderEntryMessage):
             return encode_spd_order_entry(message)
         if isinstance(message, OrderEntryMessage):
@@ -3018,6 +3540,12 @@ class NNFCodec:
 
     def decode(self, raw: bytes) -> tuple[MESSAGE_HEADER, object]:
         header = decode_header(raw)
+        # Chapter 8 bhavcopy transcodes are shared across header/stats/trailer
+        # variants distinguished by MessageType (spec Chapter 8).
+        if header.transaction_code == 1833:
+            return self._decode_bhavcopy_1833(raw, header)
+        if header.transaction_code == 1862:
+            return self._decode_bhavcopy_1862(raw, header)
         model = SUPPORTED_TRANSCODES.get(header.transaction_code)
         if model is None:
             raise ValueError(
@@ -3029,6 +3557,14 @@ class NNFCodec:
             return header, decode_order_entry(raw, header, model)
         if issubclass(model, TradeConfirmationMessage):
             return header, decode_trade_confirmation(raw, header, model)
+        if model is EnhncdReportMarketStatsMessage:
+            return header, decode_enhncd_report_market_stats(raw, header)
+        if model is MktIndexReportMessage:
+            return header, decode_mkt_index_report(raw, header)
+        if model is IndustryIndexReportMessage:
+            return header, decode_industry_index_report(raw, header)
+        if model is SectorIndexReportMessage:
+            return header, decode_sector_index_report(raw, header)
         if model is SignOnMessage:
             return header, decode_signon(raw, header)
         if model is PriceModificationMessage:
@@ -3098,6 +3634,26 @@ class NNFCodec:
         raise ValueError(
             f"unsupported transaction code: {header.transaction_code}"
         )
+
+    def _decode_bhavcopy_1833(
+        self, raw: bytes, header: MESSAGE_HEADER
+    ) -> tuple[MESSAGE_HEADER, object]:
+        message_type = chr(raw[40]) if len(raw) > 40 else ""
+        if message_type in {"H", "X", "L"}:
+            return header, decode_report_header(raw, header)
+        if message_type in {"T", "Z", "N"}:
+            return header, decode_report_trailer(raw, header)
+        return header, decode_report_market_stats(raw, header)
+
+    def _decode_bhavcopy_1862(
+        self, raw: bytes, header: MESSAGE_HEADER
+    ) -> tuple[MESSAGE_HEADER, object]:
+        message_type = chr(raw[40]) if len(raw) > 40 else ""
+        if message_type in {"H", "X", "L"}:
+            return header, decode_spd_report_header(raw, header)
+        if message_type in {"T", "Z", "N"}:
+            return header, decode_spd_report_trailer(raw, header)
+        return header, decode_spd_report_market_stats(raw, header)
 
     def decode_trimmed(self, raw: bytes) -> tuple[int, TrimmedMessage]:
         """Decode a trimmed (pack(2)) packet from its raw wire bytes.

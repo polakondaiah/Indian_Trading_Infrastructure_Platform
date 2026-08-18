@@ -68,6 +68,7 @@ from trading_platform.gateways.nnf.protocol.messages import (
     BroadcastVctMessage,
     ColUserStatusChangeRequest,
     ColUserStatusChangeResponse,
+    ContractDescription,
     DownloadDataMessage,
     DownloadHeaderMessage,
     DownloadTrailerMessage,
@@ -75,10 +76,14 @@ from trading_platform.gateways.nnf.protocol.messages import (
     GrRequestMessage,
     GrResponseMessage,
     HeartbeatMessage,
+    IndustryIndexData,
+    IndustryIndexReportMessage,
     MarketStatus,
     MboInfo,
     MbpInfo,
     MbpInformation,
+    MktIndexReportMessage,
+    MktStatsData,
     NormalOrderLimitUpdateMessage,
     OnlyMbpData,
     OrderCancellationConfirmationMessage,
@@ -89,8 +94,13 @@ from trading_platform.gateways.nnf.protocol.messages import (
     OrderModificationConfirmationMessage,
     OrderModificationRejectMessage,
     PortfolioData,
+    ReportHeaderMessage,
+    ReportMarketStatsMessage,
+    ReportTrailerMessage,
     ResetUserPasswordMessage,
     SecInfo,
+    SectorIndexData,
+    SectorIndexReportMessage,
     SecureBoxRegistrationResponseMessage,
     SecurityMasterUpdateMessage,
     SignOffOutMessage,
@@ -205,6 +215,9 @@ class FakeExchangeServer:
     _server: asyncio.Server | None = field(default=None, repr=False)
     _orders: dict[int, _OrderState] = field(default_factory=dict, repr=False)
     _writers: dict[int, asyncio.StreamWriter] = field(default_factory=dict, repr=False)
+    _connected_writers: list[asyncio.StreamWriter] = field(
+        default_factory=list, repr=False
+    )
     _next_order_number: int = field(default=1, repr=False)
     _connections: int = field(default=0, repr=False)
     _next_fill_number: int = field(default=1, repr=False)
@@ -246,6 +259,7 @@ class FakeExchangeServer:
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
     ) -> None:
         self._connections += 1
+        self._connected_writers.append(writer)
         signed_on = False
         try:
             while True:
@@ -285,6 +299,8 @@ class FakeExchangeServer:
                 if transcode == 2300:
                     signed_on = True
         finally:
+            with contextlib.suppress(ValueError):
+                self._connected_writers.remove(writer)
             writer.close()
             with contextlib.suppress(ConnectionError, RuntimeError):
                 await writer.wait_closed()
@@ -1212,6 +1228,87 @@ class FakeExchangeServer:
             quantity=state.remaining if quantity is None else quantity,
             price=price,
         )
+
+    async def push_bhavcopy(self) -> None:
+        """Push a synthetic end-of-day bhavcopy sequence to every connected
+        client: report header (1833 'H'), market statistics (1833 'R'),
+        market index (1836), industry index (1837), sector index (1838) and
+        the trailer (1833 'T').
+        """
+        sequence = [
+            ReportHeaderMessage(
+                header=MESSAGE_HEADER(transaction_code=1833, message_length=108),
+                message_type="H",
+                report_date=0,
+                user_type=-1,
+            ),
+            ReportMarketStatsMessage(
+                header=MESSAGE_HEADER(transaction_code=1833, message_length=388),
+                message_type="R",
+                number_of_records=1,
+                mkt_stats=[
+                    MktStatsData(
+                        contract_desc=ContractDescription(
+                            instrument_name="OPTIDX",
+                            symbol="NIFTY",
+                            strike_price=12000,
+                            option_type="CE",
+                        ),
+                        market_type=1,
+                        open_price=100,
+                        high_price=200,
+                        low_price=50,
+                        closing_price=150,
+                        total_quantity_traded=1000,
+                        total_value_traded=1200000.0,
+                        previous_close_price=140,
+                        open_interest=500,
+                        chg_open_interest=10,
+                        indicator="AB",
+                    )
+                ],
+            ),
+            MktIndexReportMessage(
+                header=MESSAGE_HEADER(transaction_code=1836, message_length=66),
+                message_type="R",
+                index_name="NIFTY",
+                opening=100,
+                high=200,
+                low=50,
+                closing=150,
+                start=0,
+            ),
+            IndustryIndexReportMessage(
+                header=MESSAGE_HEADER(transaction_code=1837, message_length=394),
+                message_type="R",
+                number_of_records=1,
+                industries=[
+                    IndustryIndexData(
+                        industry_name="BANKING",
+                        opening=100,
+                        high=200,
+                        low=50,
+                        closing=150,
+                    )
+                ],
+            ),
+            SectorIndexReportMessage(
+                header=MESSAGE_HEADER(transaction_code=1838, message_length=248),
+                message_type="R",
+                industry_name="FINANCE",
+                number_of_records=1,
+                sectors=[SectorIndexData(sector_name="PRIVATE", index_value=300)],
+            ),
+            ReportTrailerMessage(
+                header=MESSAGE_HEADER(transaction_code=1833, message_length=46),
+                message_type="T",
+                number_of_packets=5,
+            ),
+        ]
+        writers = list(self._connected_writers)
+        for writer in writers:
+            for message in sequence:
+                await self._write_packet(writer, codec.encode(message))
 
     async def _push_fill(
         self,

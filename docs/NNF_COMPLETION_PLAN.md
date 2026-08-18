@@ -58,17 +58,23 @@ Ground truth: `/tmp/opencode/nnf_protocol.txt` (extracted from
 
 - [x] 2L/3L order entry via `MS_SPD_OE_REQUEST` (2102, 2104) and responses.
 
-### Chapter 7 — Unsolicited messages (partial)
+### Chapter 7 — Unsolicited messages (implemented)
 
-- [ ] Freeze approve/reject responses.
-- [ ] Order limit update (interactive/broadcast control messages).
-- [ ] Change in trading status message.
-- [ ] Market-wide OI limit messages; member violation messages.
+- [x] Freeze approve/reject responses (2073/2231 via ORDER ENTRY REQUEST layout, reason codes 17/18).
+- [x] Order limit update (interactive/broadcast control messages) — 5731/5733/5772 (Ch 13 structures).
+- [x] Change in trading status message (5295 interactive / 6501 broadcast).
+- [x] Market-wide OI limit messages (6501 with ActionCode 'MWL'); member violation messages
+  (5295 with ActionCode 'MAR').
+- [x] Trade confirmation 2222, stop-loss/MIT trigger notification 2212, trade mod/cancel
+  confirmations 2282/2286/2287/2288, trade inquiry family 5440/5441/5445/2223.
 
-### Chapter 8 — Bhavcopy (missing)
+### Chapter 8 — Bhavcopy (implemented)
 
-- [ ] `MS_RP_HDR` / `MS_RP_MARKET_STATS` (1833) / `MS_RP_MKT_INDEX` (1834) /
-  `MS_RP_IND_IDX` / `MS_RP_TRAILER` and spread bhavcopy variant.
+- [x] `MS_RP_HDR` / `MS_RP_MARKET_STATS` (1833) regular + `ENHNCD_MS_RP_MARKET_STATS` (11833) /
+  `MS_RP_TRAILER` (1833, MessageType 'T'/'Z'/'N'), dispatch by MessageType.
+- [x] `MKT_IDX_RPT_DATA` (1836), `IND_IDX_RPT_DATA` (1837), `SECT_IDX_RPT_DATA` (1838).
+- [x] Spread bhavcopy `SPD_BC_JRNL_VCT_MSG` (1862): header/stats/trailer, `SPD_STATS_DATA`.
+- [x] Loopback `push_bhavcopy()` streams the full end-of-day sequence to connected clients.
 
 ### Chapter 9 — Broadcast (partial)
 
@@ -142,10 +148,10 @@ Ground truth: `/tmp/opencode/nnf_protocol.txt` (extracted from
 - [x] **Phase E** — Ch 13 CM-BM: 5716/5717, 5730/5731, 5732/5733, 5771/5772, 5740/5741,
   5744/5745, 5738/5739, 5427/5428/5483/5484.  *committed*. Remaining: reset userid
   5584/5585.
-- **Phase F** — Ch 5/6 spread + 2L/3L: MS_SPD_OE_REQUEST family + 7211 + spread master.
-  Committed: spread order family (2100/2102/2104/2106/2118 + confirmations), spread
+- [x] **Phase F** — Ch 5/6 spread + 2L/3L: MS_SPD_OE_REQUEST family + 7211 + spread master.
+  *committed* (spread order family 2100/2102/2104/2106/2118 + confirmations, spread
   MBP 7211 + enhanced 17211, spread combination master 7309, loopback confirmations,
-  broadcast streaming, provider spread cache.
+  broadcast streaming, provider spread cache).
 - **Phase G** — Ch 7/8/10/14/15: freeze, OI/violation, bhavcopy (1833 family), encryption
   pluggable transform, give-up, immediate ack.
 

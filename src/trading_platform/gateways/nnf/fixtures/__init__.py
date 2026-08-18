@@ -32,7 +32,10 @@ from trading_platform.gateways.nnf.protocol.messages import (
     BroadcastTurnoverExceededMessage,
     BroadcastVctMessage,
     ColUserStatusChangeRequest,
+    ContractDescription,
     DownloadDataMessage,
+    EnhncdMktStatsData,
+    EnhncdReportMarketStatsMessage,
     ErrorResponseMessage,
     ExchangePortfolioRequestMessage,
     ExchangePortfolioResponseMessage,
@@ -40,6 +43,8 @@ from trading_platform.gateways.nnf.protocol.messages import (
     GrRequestMessage,
     GrResponseMessage,
     HeartbeatMessage,
+    IndustryIndexData,
+    IndustryIndexReportMessage,
     InstrumentMasterUpdateMessage,
     KillSwitchMessage,
     MarketStatus,
@@ -47,6 +52,8 @@ from trading_platform.gateways.nnf.protocol.messages import (
     MbpInfo,
     MbpInformation,
     MessageDownloadRequest,
+    MktIndexReportMessage,
+    MktStatsData,
     NormalOrderLimitUpdateMessage,
     OnlyMbpData,
     OrderCancellationMessage,
@@ -57,8 +64,13 @@ from trading_platform.gateways.nnf.protocol.messages import (
     ParticipantMasterUpdateMessage,
     PortfolioData,
     PriceModificationMessage,
+    ReportHeaderMessage,
+    ReportMarketStatsMessage,
+    ReportTrailerMessage,
     ResetUserPasswordMessage,
     SecInfo,
+    SectorIndexData,
+    SectorIndexReportMessage,
     SecureBoxRegistrationRequestMessage,
     SecureBoxRegistrationResponseMessage,
     SecurityMasterUpdateMessage,
@@ -68,6 +80,10 @@ from trading_platform.gateways.nnf.protocol.messages import (
     SpdLegInfo,
     SpdMbpLevel,
     SpdOrderEntryMessage,
+    SpdReportHeaderMessage,
+    SpdReportMarketStatsMessage,
+    SpdReportTrailerMessage,
+    SpdStatsData,
     SpdTotalOrderVolume,
     SpreadCombinationMasterUpdateMessage,
     SpreadMbpMessage,
@@ -757,6 +773,175 @@ def build_spread_combination_master_update() -> SpreadCombinationMasterUpdateMes
     )
 
 
+def build_report_header() -> ReportHeaderMessage:
+    """A synthetic bhavcopy report header (MS_RP_HDR, 1833, 108 bytes)."""
+    return ReportHeaderMessage(
+        header=MESSAGE_HEADER(transaction_code=1833, message_length=108),
+        message_type="H",
+        report_date=0,
+        user_type=-1,
+        broker_id="",
+        firm_name="ACME SECURITIES",
+        trader_number=0,
+        trader_name="",
+    )
+
+
+def build_report_market_stats() -> ReportMarketStatsMessage:
+    """A synthetic bhavcopy market statistics packet (1833, 388 bytes)."""
+    return ReportMarketStatsMessage(
+        header=MESSAGE_HEADER(transaction_code=1833, message_length=388),
+        message_type="R",
+        number_of_records=2,
+        mkt_stats=[
+            MktStatsData(
+                contract_desc=ContractDescription(
+                    instrument_name="OPTIDX",
+                    symbol="NIFTY",
+                    expiry_date=0,
+                    strike_price=12000,
+                    option_type="CE",
+                    ca_level=0,
+                ),
+                market_type=1,
+                open_price=100,
+                high_price=200,
+                low_price=50,
+                closing_price=150,
+                total_quantity_traded=1000,
+                total_value_traded=1200000.0,
+                previous_close_price=140,
+                open_interest=500,
+                chg_open_interest=10,
+                indicator="AB",
+            ),
+            MktStatsData(
+                contract_desc=ContractDescription(symbol="NIFTY"),
+                closing_price=151,
+            ),
+        ],
+    )
+
+
+def build_enhncd_report_market_stats() -> EnhncdReportMarketStatsMessage:
+    """A synthetic enhanced bhavcopy statistics packet (11833, 372 bytes)."""
+    return EnhncdReportMarketStatsMessage(
+        header=MESSAGE_HEADER(transaction_code=11833, message_length=372),
+        message_type="R",
+        number_of_records=1,
+        mkt_stats=[
+            EnhncdMktStatsData(
+                contract_desc=ContractDescription(symbol="NIFTY", strike_price=12100),
+                closing_price=152,
+                open_interest=700,
+            )
+        ],
+    )
+
+
+def build_report_trailer() -> ReportTrailerMessage:
+    """A synthetic bhavcopy trailer (MS_RP_TRAILER, 1833, 46 bytes)."""
+    return ReportTrailerMessage(
+        header=MESSAGE_HEADER(transaction_code=1833, message_length=46),
+        message_type="T",
+        number_of_packets=5,
+    )
+
+
+def build_mkt_index_report() -> MktIndexReportMessage:
+    """A synthetic market index report (MKT_IDX_RPT_DATA 1836, 66 bytes)."""
+    return MktIndexReportMessage(
+        header=MESSAGE_HEADER(transaction_code=1836, message_length=66),
+        message_type="R",
+        index_name="NIFTY",
+        opening=100,
+        high=200,
+        low=50,
+        closing=150,
+        start=0,
+    )
+
+
+def build_industry_index_report() -> IndustryIndexReportMessage:
+    """A synthetic industry index report (IND_IDX_RPT_DATA 1837, 394 bytes)."""
+    return IndustryIndexReportMessage(
+        header=MESSAGE_HEADER(transaction_code=1837, message_length=394),
+        message_type="R",
+        number_of_records=1,
+        industries=[
+            IndustryIndexData(
+                industry_name="BANKING", opening=100, high=200, low=50, closing=150
+            )
+        ],
+    )
+
+
+def build_sector_index_report() -> SectorIndexReportMessage:
+    """A synthetic sector index report (SECT_IDX_RPT_DATA 1838, 248 bytes)."""
+    return SectorIndexReportMessage(
+        header=MESSAGE_HEADER(transaction_code=1838, message_length=248),
+        message_type="R",
+        industry_name="FINANCE",
+        number_of_records=1,
+        sectors=[SectorIndexData(sector_name="PRIVATE", index_value=300)],
+    )
+
+
+def build_spd_report_header() -> SpdReportHeaderMessage:
+    """A synthetic spread bhavcopy header (1862, 108 bytes)."""
+    return SpdReportHeaderMessage(
+        header=MESSAGE_HEADER(transaction_code=1862, message_length=108),
+        message_type="H",
+        org_scope="",
+        report_date=0,
+        user_type=-1,
+        broker_number="",
+        broker_name="ACME SECURITIES",
+        trader_number=0,
+        trader_name="",
+    )
+
+
+def build_spd_report_market_stats() -> SpdReportMarketStatsMessage:
+    """A synthetic spread bhavcopy statistics packet (1862, 278 bytes)."""
+    return SpdReportMarketStatsMessage(
+        header=MESSAGE_HEADER(transaction_code=1862, message_length=278),
+        message_type="R",
+        number_of_records=1,
+        records=[
+            SpdStatsData(
+                market_type=1,
+                instrument_name1="OPTIDX",
+                symbol1="NIFTY",
+                expiry_date1=0,
+                strike_price1=12000,
+                option_type1="CE",
+                ca_level1=0,
+                instrument_name2="OPTIDX",
+                symbol2="BANKNIFTY",
+                expiry_date2=0,
+                strike_price2=50000,
+                option_type2="CE",
+                ca_level2=0,
+                open_pd=10,
+                high_pd=20,
+                low_pd=5,
+                last_traded_pd=15,
+                no_of_contracts_traded=99,
+            )
+        ],
+    )
+
+
+def build_spd_report_trailer() -> SpdReportTrailerMessage:
+    """A synthetic spread bhavcopy trailer (1862, 46 bytes)."""
+    return SpdReportTrailerMessage(
+        header=MESSAGE_HEADER(transaction_code=1862, message_length=46),
+        message_type="T",
+        number_of_packets=3,
+    )
+
+
 def build_instrument_master_update() -> InstrumentMasterUpdateMessage:
     """A synthetic change in instrument master (7324, 80 bytes)."""
     return InstrumentMasterUpdateMessage(
@@ -1061,6 +1246,16 @@ NNF_FIXTURES.update(
         "spd_order_entry": encode(build_spd_order_entry()),
         "spd_order_confirmation": encode(build_spd_order_confirmation()),
         "spd_mbp": encode(build_spread_mbp()),
+        "report_header": encode(build_report_header()),
+        "report_market_stats": encode(build_report_market_stats()),
+        "enhncd_report_market_stats": encode(build_enhncd_report_market_stats()),
+        "report_trailer": encode(build_report_trailer()),
+        "mkt_index_report": encode(build_mkt_index_report()),
+        "industry_index_report": encode(build_industry_index_report()),
+        "sector_index_report": encode(build_sector_index_report()),
+        "spd_report_header": encode(build_spd_report_header()),
+        "spd_report_market_stats": encode(build_spd_report_market_stats()),
+        "spd_report_trailer": encode(build_spd_report_trailer()),
     }
 )
 
