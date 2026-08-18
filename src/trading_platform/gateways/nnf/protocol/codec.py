@@ -75,6 +75,7 @@ from trading_platform.gateways.nnf.protocol.messages import (
     SpdMbpLevel,
     SpdOrderEntryMessage,
     SpdTotalOrderVolume,
+    SpreadCombinationMasterUpdateMessage,
     SpreadMbpMessage,
     SystemInfoDataMessage,
     SystemInfoRequestMessage,
@@ -1673,6 +1674,46 @@ def decode_security_master_update(
     )
 
 
+def encode_spread_combination_master_update(
+    message: SpreadCombinationMasterUpdateMessage,
+) -> bytes:
+    buffer = bytearray(b"\x00" * 132)
+    buffer[:_HEADER_SIZE] = encode_bcast_header(message.build_header())
+    struct.pack_into(">i", buffer, 40, message.token1)
+    struct.pack_into(">i", buffer, 44, message.token2)
+    buffer[48:78] = _encode_sec_info(message.sec_info1)
+    buffer[78:108] = _encode_sec_info(message.sec_info2)
+    struct.pack_into(">i", buffer, 108, message.reference_price)
+    struct.pack_into(">i", buffer, 112, message.day_low_price_diff_range)
+    struct.pack_into(">i", buffer, 116, message.day_high_price_diff_range)
+    struct.pack_into(">i", buffer, 120, message.op_low_price_diff_range)
+    struct.pack_into(">i", buffer, 124, message.op_high_price_diff_range)
+    buffer[128] = 0x01 if message.eligibility else 0x00
+    buffer[130:131] = _pad_ascii(message.delete_flag, 1)
+    return bytes(buffer)
+
+
+def decode_spread_combination_master_update(
+    raw: bytes, header: BCAST_HEADER
+) -> SpreadCombinationMasterUpdateMessage:
+    if len(raw) < 132:
+        raise ValueError(f"BCAST_SPD_MSTR_CHG too short: {len(raw)}")
+    return SpreadCombinationMasterUpdateMessage(
+        header=header,
+        token1=struct.unpack_from(">i", raw, 40)[0],
+        token2=struct.unpack_from(">i", raw, 44)[0],
+        sec_info1=_decode_sec_info(raw, 48),
+        sec_info2=_decode_sec_info(raw, 78),
+        reference_price=struct.unpack_from(">i", raw, 108)[0],
+        day_low_price_diff_range=struct.unpack_from(">i", raw, 112)[0],
+        day_high_price_diff_range=struct.unpack_from(">i", raw, 116)[0],
+        op_low_price_diff_range=struct.unpack_from(">i", raw, 120)[0],
+        op_high_price_diff_range=struct.unpack_from(">i", raw, 124)[0],
+        eligibility=raw[128] & 0x01,
+        delete_flag=_unpad_ascii(raw[130:131]),
+    )
+
+
 def encode_instrument_master_update(message: InstrumentMasterUpdateMessage) -> bytes:
     buffer = bytearray(b"\x00" * 80)
     buffer[:_HEADER_SIZE] = encode_bcast_header(message.build_header())
@@ -2901,6 +2942,8 @@ class NNFCodec:
             return encode_bcast_only_mbp(message)
         if isinstance(message, SecurityMasterUpdateMessage):
             return encode_security_master_update(message)
+        if isinstance(message, SpreadCombinationMasterUpdateMessage):
+            return encode_spread_combination_master_update(message)
         if isinstance(message, InstrumentMasterUpdateMessage):
             return encode_instrument_master_update(message)
         if isinstance(message, ParticipantMasterUpdateMessage):
@@ -3090,6 +3133,8 @@ class NNFCodec:
             return header, decode_bcast_only_mbp(raw, header)
         if model is SecurityMasterUpdateMessage:
             return header, decode_security_master_update(raw, header)
+        if model is SpreadCombinationMasterUpdateMessage:
+            return header, decode_spread_combination_master_update(raw, header)
         if model is InstrumentMasterUpdateMessage:
             return header, decode_instrument_master_update(raw, header)
         if model is ParticipantMasterUpdateMessage:

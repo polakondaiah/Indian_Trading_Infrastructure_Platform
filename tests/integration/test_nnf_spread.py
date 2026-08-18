@@ -167,6 +167,11 @@ class TestSpreadMbpBroadcast:
             assert spread.token1 == 123456
             assert spread.mbp_buy >= 1
             assert spread.mbp_sells[0].price > 0
+
+            master = provider.get_spread_master(123456, 223456)
+            assert master is not None
+            assert master.eligibility == 1
+            assert master.reference_price == 12000
         finally:
             await transport.close()
             await server.close()

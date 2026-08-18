@@ -1058,6 +1058,29 @@ class SecurityMasterUpdateMessage(BroadcastPacket):
     transaction_code: ClassVar[int] = 7305
 
 
+class SpreadCombinationMasterUpdateMessage(BroadcastPacket):
+    """Spread combination master update (BCAST_SPD_MSTR_CHG 7309, 132 bytes).
+
+    Spec Table 34: two SEC_INFO leg descriptors plus the reference price,
+    price-difference ranges, eligibility bit and delete flag.
+    """
+
+    token1: int = 0
+    token2: int = 0
+    sec_info1: SecInfo = SecInfo()
+    sec_info2: SecInfo = SecInfo()
+    reference_price: int = 0
+    day_low_price_diff_range: int = 0
+    day_high_price_diff_range: int = 0
+    op_low_price_diff_range: int = 0
+    op_high_price_diff_range: int = 0
+    eligibility: int = 0
+    delete_flag: str = ""
+
+    packet_length: ClassVar[int] = 132
+    transaction_code: ClassVar[int] = 7309
+
+
 class InstrumentMasterUpdateMessage(BroadcastPacket):
     """Change in instrument master (BCAST_INST_MSTR_CHG 7324, 80 bytes).
 
@@ -1839,6 +1862,7 @@ SUPPORTED_TRANSCODES: dict[int, type[BaseModel]] = {
      7208: BcastOnlyMbpMessage,
      # Chapter 9 broadcast master data / status
      7305: SecurityMasterUpdateMessage,
+     7309: SpreadCombinationMasterUpdateMessage,
      7324: InstrumentMasterUpdateMessage,
      7306: ParticipantMasterUpdateMessage,
      7320: SecurityStatusUpdateMessage,

@@ -97,6 +97,7 @@ from trading_platform.gateways.nnf.protocol.messages import (
     SignOnMessage,
     SpdMbpLevel,
     SpdOrderEntryMessage,
+    SpreadCombinationMasterUpdateMessage,
     SpreadMbpMessage,
     SystemInfoDataMessage,
     TickerIndexInfo,
@@ -1525,9 +1526,43 @@ class FakeBroadcastServer:
                                     symbol=config.symbol,
                                     series="FX",
                                 ),
-                                tick_size=config.tick_size_paise,
-                                board_lot_quantity=config.lot_size,
-                                base_price=config.reference_price,
+tick_size=config.tick_size_paise,
+                                 board_lot_quantity=config.lot_size,
+                                 base_price=config.reference_price,
+                             )
+                        )
+                    ],
+                    net_id=self.net_id,
+                )
+            )
+            envelopes.append(
+                pack_broadcast_envelope(
+                    [
+                        codec.encode(
+                            SpreadCombinationMasterUpdateMessage(
+                                header=BCAST_HEADER(
+                                    transaction_code=7309,
+                                    message_length=132,
+                                    bc_seq_no=self._tick,
+                                ),
+                                token1=config.token,
+                                token2=config.token + 100000,
+                                sec_info1=SecInfo(
+                                    instrument_name="OPTIDX",
+                                    symbol=config.symbol,
+                                    series="FX",
+                                    strike_price=config.reference_price,
+                                ),
+                                sec_info2=SecInfo(
+                                    instrument_name="OPTIDX",
+                                    symbol=config.symbol,
+                                    series="FX",
+                                    strike_price=config.reference_price
+                                    + config.tick_size_paise,
+                                ),
+                                reference_price=config.reference_price,
+                                eligibility=1,
+                                delete_flag="N",
                             )
                         )
                     ],

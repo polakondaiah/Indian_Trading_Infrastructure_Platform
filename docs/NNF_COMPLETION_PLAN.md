@@ -52,7 +52,7 @@ Ground truth: `/tmp/opencode/nnf_protocol.txt` (extracted from
 - [x] `MS_SPD_MKT_INFO` (7211) spread market-by-price broadcast (204 bytes, five
   level buy/sell, total order volume, price differences).
 - [x] Enhanced spread MBP `BCAST_ENHNCD_SPD_MBP_DELTA` (17211, 248 bytes).
-- [ ] Spread combination master update broadcast (7307-family spread table 94 area).
+- [x] Spread combination master update broadcast (7309/7341, `MS_SPD_UPDATE_INFO` 132 bytes).
 
 ### Chapter 6 — 2L/3L order and trade management (implemented)
 
@@ -87,7 +87,7 @@ Ground truth: `/tmp/opencode/nnf_protocol.txt` (extracted from
 - [ ] Industry index broadcast (7204-family).
 - [ ] Global indices and contracts broadcast.
 - [x] Spread market-by-price (7211).
-- [ ] Spread combination master update broadcast.
+- [x] Spread combination master update broadcast (7309).
 - [ ] Underlying open interest (7130).
 - [ ] Limit price protection ranges (7220).
 - [ ] Reference price broadcast (7338).
@@ -144,8 +144,8 @@ Ground truth: `/tmp/opencode/nnf_protocol.txt` (extracted from
   5584/5585.
 - **Phase F** — Ch 5/6 spread + 2L/3L: MS_SPD_OE_REQUEST family + 7211 + spread master.
   Committed: spread order family (2100/2102/2104/2106/2118 + confirmations), spread
-  MBP 7211 + enhanced 17211, loopback confirmations, broadcast streaming, provider
-  spread cache. Remaining: spread combination master update broadcast.
+  MBP 7211 + enhanced 17211, spread combination master 7309, loopback confirmations,
+  broadcast streaming, provider spread cache.
 - **Phase G** — Ch 7/8/10/14/15: freeze, OI/violation, bhavcopy (1833 family), encryption
   pluggable transform, give-up, immediate ack.
 

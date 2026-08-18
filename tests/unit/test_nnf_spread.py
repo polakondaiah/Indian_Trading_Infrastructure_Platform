@@ -13,6 +13,7 @@ import pytest
 from trading_platform.gateways.nnf.fixtures import (
     build_spd_order_confirmation,
     build_spd_order_entry,
+    build_spread_combination_master_update,
     build_spread_mbp,
 )
 from trading_platform.gateways.nnf.protocol.codec import (
@@ -31,6 +32,7 @@ from trading_platform.gateways.nnf.protocol.messages import (
     SpdMbpLevel,
     SpdOrderEntryMessage,
     SpdTotalOrderVolume,
+    SpreadCombinationMasterUpdateMessage,
     SpreadMbpMessage,
 )
 
@@ -207,3 +209,44 @@ class TestEnhancedSpreadMbp:
         assert decoded.traded_volume == 123456789
         assert decoded.total_order_volume.sell == 2.5
         assert decoded.last_traded_price_difference == 42
+
+
+class TestSpreadCombinationMaster:
+    def test_round_trip(self) -> None:
+        message = build_spread_combination_master_update()
+        raw = encode(message)
+        assert len(raw) == 132
+        header, decoded = decode_broadcast(raw)
+        assert header.transaction_code == 7309
+        assert type(decoded) is SpreadCombinationMasterUpdateMessage
+        assert decoded.token1 == 123456
+        assert decoded.token2 == 223456
+        assert decoded.sec_info1.strike_price == 12000
+        assert decoded.sec_info2.strike_price == 12100
+        assert decoded.day_high_price_diff_range == 100
+        assert decoded.eligibility == 1
+        assert decoded.delete_flag == "N"
+
+    def test_offsets(self) -> None:
+        message = build_spread_combination_master_update()
+        raw = encode(message)
+        # Token1/Token2 LONG @40/44.
+        assert raw[40:44] == bytes.fromhex("0001e240")
+        assert raw[44:48] == bytes.fromhex("000368e0")
+        # SecInfo1 SEC_INFO struct @48, Symbol CHAR10 @54.
+        assert raw[54:64] == b"NIFTY" + b" " * 5
+        # ST_SPD_ELIGIBILITY @128 (bit 0 set), DeleteFlag CHAR @130.
+        assert raw[128] == 0x01
+        assert raw[130:131] == b"N"
+
+    def test_eligibility_cleared_round_trip(self) -> None:
+        message = SpreadCombinationMasterUpdateMessage(
+            header=BCAST_HEADER(transaction_code=7309, message_length=132),
+            token1=1,
+            token2=2,
+            eligibility=0,
+        )
+        raw = encode(message)
+        assert raw[128] == 0x00
+        header, decoded = decode_broadcast(raw)
+        assert decoded.eligibility == 0

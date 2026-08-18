@@ -69,6 +69,7 @@ from trading_platform.gateways.nnf.protocol.messages import (
     SpdMbpLevel,
     SpdOrderEntryMessage,
     SpdTotalOrderVolume,
+    SpreadCombinationMasterUpdateMessage,
     SpreadMbpMessage,
     SystemInfoDataMessage,
     SystemInfoRequestMessage,
@@ -726,6 +727,36 @@ def build_security_master_update() -> SecurityMasterUpdateMessage:
     )
 
 
+def build_spread_combination_master_update() -> SpreadCombinationMasterUpdateMessage:
+    """A synthetic spread combination master update (7309, 132 bytes)."""
+    return SpreadCombinationMasterUpdateMessage(
+        header=BCAST_HEADER(transaction_code=7309, message_length=132, bc_seq_no=5),
+        token1=123456,
+        token2=223456,
+        sec_info1=SecInfo(
+            instrument_name="OPTIDX",
+            symbol="NIFTY",
+            series="FX",
+            strike_price=12000,
+            option_type="CE",
+        ),
+        sec_info2=SecInfo(
+            instrument_name="OPTIDX",
+            symbol="NIFTY",
+            series="FX",
+            strike_price=12100,
+            option_type="CE",
+        ),
+        reference_price=12000,
+        day_low_price_diff_range=-100,
+        day_high_price_diff_range=100,
+        op_low_price_diff_range=-50,
+        op_high_price_diff_range=50,
+        eligibility=1,
+        delete_flag="N",
+    )
+
+
 def build_instrument_master_update() -> InstrumentMasterUpdateMessage:
     """A synthetic change in instrument master (7324, 80 bytes)."""
     return InstrumentMasterUpdateMessage(
@@ -1004,6 +1035,9 @@ NNF_FIXTURES.update(
         "bcast_only_mbp": encode(build_bcast_only_mbp()),
         "bcast_ticker": encode(build_bcast_ticker()),
         "bcast_security_master_update": encode(build_security_master_update()),
+        "bcast_spread_combination_master_update": encode(
+            build_spread_combination_master_update()
+        ),
         "bcast_instrument_master_update": encode(build_instrument_master_update()),
         "bcast_participant_master_update": encode(build_participant_master_update()),
         "bcast_security_status_update": encode(build_security_status_update()),
