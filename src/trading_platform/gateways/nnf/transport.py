@@ -22,6 +22,7 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 
 from trading_platform.gateways.nnf.protocol.framing import (
+    FrameTransform,
     build_direct_frame,
     read_direct_frame,
 )
@@ -33,12 +34,14 @@ class TcpTransport:
 
     Frames are wrapped in the 22-byte direct-interface transport header with
     an incrementing outbound sequence number. Inbound frames are unwrapped and
-    their MD5 checksum verified; the received sequence number is tracked so
-    the adapter can detect a gap and request retransmission.
+    authenticated (MD5 checksum by default, or the Chapter 10 AES-GCM
+    transform when ``transform`` is set); the received sequence number is
+    tracked so the adapter can detect a gap and request retransmission.
     """
 
     host: str
     port: int
+    transform: FrameTransform | None = None
     _reader: asyncio.StreamReader | None = field(default=None, repr=False)
     _writer: asyncio.StreamWriter | None = field(default=None, repr=False)
     sent: list[bytes] = field(default_factory=list, repr=False)
@@ -55,7 +58,7 @@ class TcpTransport:
     async def send(self, packet: bytes) -> None:
         if self._writer is None:
             raise RuntimeError("tcp transport not connected")
-        frame = build_direct_frame(packet, self.outbound_sequence)
+        frame = build_direct_frame(packet, self.outbound_sequence, transform=self.transform)
         self.sent.append(frame)
         self.outbound_sequence += 1
         self._writer.write(frame)
@@ -64,7 +67,9 @@ class TcpTransport:
     async def receive(self) -> bytes:
         if self._reader is None:
             raise RuntimeError("tcp transport not connected")
-        sequence, message_data = await read_direct_frame(self._reader)
+        sequence, message_data = await read_direct_frame(
+            self._reader, transform=self.transform
+        )
         self.last_received_sequence = sequence
         return message_data
 

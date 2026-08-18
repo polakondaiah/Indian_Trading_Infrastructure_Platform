@@ -42,6 +42,7 @@ from trading_platform.gateways.nnf.protocol.broadcast import (
 )
 from trading_platform.gateways.nnf.protocol.codec import NNFCodec, decode_header
 from trading_platform.gateways.nnf.protocol.framing import (
+    FrameTransform,
     build_direct_frame,
     read_direct_frame,
 )
@@ -212,6 +213,10 @@ class FakeExchangeServer:
     #: the wire). Dropped frames are still recorded in the message history so
     #: a DOWNLOAD_REQUEST can recover them; only the socket write is skipped.
     drop_frames: int = 0
+    #: Optional AES-GCM transform (spec Chapter 10) applied to direct-interface
+    #: frames. When set, every frame on the wire is encrypted and the transport
+    #: header carries the authentication tag instead of the MD5 checksum.
+    direct_transform: FrameTransform | None = None
     _server: asyncio.Server | None = field(default=None, repr=False)
     _orders: dict[int, _OrderState] = field(default_factory=dict, repr=False)
     _writers: dict[int, asyncio.StreamWriter] = field(default_factory=dict, repr=False)
@@ -307,7 +312,9 @@ class FakeExchangeServer:
 
     async def _read_direct_packet(self, reader: asyncio.StreamReader) -> bytes:
         """Read one direct-interface frame and return its message data."""
-        _sequence, message_data = await read_direct_frame(reader)
+        _sequence, message_data = await read_direct_frame(
+            reader, transform=self.direct_transform
+        )
         return message_data
 
     def _decode_packet(self, packet: bytes) -> tuple[int, object]:
@@ -343,7 +350,7 @@ class FakeExchangeServer:
                 self.drop_frames -= 1
                 await writer.drain()
                 return
-            writer.write(build_direct_frame(packet, seq))
+            writer.write(build_direct_frame(packet, seq, transform=self.direct_transform))
         else:
             if self.drop_frames > 0 and record_history:
                 self.drop_frames -= 1

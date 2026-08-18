@@ -99,10 +99,16 @@ Ground truth: `/tmp/opencode/nnf_protocol.txt` (extracted from
 - [ ] Reference price broadcast (7338).
 - [ ] Security open message (6013).
 
-### Chapter 10 — Encryption/decryption (missing)
+### Chapter 10 — Encryption/decryption (implemented)
 
-- [ ] Interactive-message encryption/decryption (Chapter 10 methodology) as a pluggable
-  transform on the direct interface (kept optional; no live NSE keys).
+- [x] AES-256-GCM transform (`AesGcmTransform`): 32-byte session key, 16-byte IV
+  (8 static + 8 dynamic message counter), 12-byte additional key (AAD), 16-byte
+  tag; independent enc/dec dynamic-IV counters per the annexure pseudocode.
+- [x] Pluggable `FrameTransform` on the direct-interface framing: the checksum
+  slot carries the GCM tag and the message-data slot the ciphertext (plaintext
+  length preserved); `parse_direct_frame`/`read_direct_frame` verify the tag.
+- [x] Wired into `TcpTransport.transform` and `FakeExchangeServer.direct_transform`;
+  encrypted sign-on + order flow verified end to end over a real TCP socket.
 
 ### Chapter 11 — Direct interface (missing login sequence)
 
