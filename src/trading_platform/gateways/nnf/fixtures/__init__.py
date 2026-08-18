@@ -40,6 +40,7 @@ from trading_platform.gateways.nnf.protocol.messages import (
     ExchangePortfolioRequestMessage,
     ExchangePortfolioResponseMessage,
     GeneralMessageBroadcastMessage,
+    GiveUpApproveConfirmationMessage,
     GrRequestMessage,
     GrResponseMessage,
     HeartbeatMessage,
@@ -307,6 +308,40 @@ def build_trade_confirmation() -> TradeConfirmationMessage:
         volume_filled_today=75,
         activity_type="B",
         token_no=123456,
+    )
+
+
+def build_give_up_approve_confirmation() -> GiveUpApproveConfirmationMessage:
+    """A synthetic give-up approval confirmation (4506, 122 bytes).
+
+    A Clearing Member approves a 75-lot participant fill: NIFTY futures
+    bought at 120.00 INR with ``giveup_flag`` ``'A'``.
+    """
+    return GiveUpApproveConfirmationMessage(
+        header=MESSAGE_HEADER(
+            transaction_code=4506,
+            alpha_char="NI",
+            message_length=122,
+        ),
+        reason_code=0,
+        order_number=1,
+        fill_number=1,
+        instrument_name="B",
+        symbol="NIFTY",
+        expiry_date=19900,
+        strike_price=-1,
+        option_type="XX",
+        fill_volume=75,
+        fill_price=12000,
+        broker_id="BR001",
+        buy_sell=1,  # BUY
+        book_type=1,
+        last_modified_date_time=1462406400,
+        initiated_by_control="N",
+        open_close="O",
+        participant="CM001",
+        giveup_flag="A",
+        deleted="N",
     )
 
 
@@ -588,6 +623,7 @@ NNF_FIXTURES: dict[str, bytes] = {
     "download_data_record": encode(build_download_data_record()),
     "direct_frame": build_direct_frame_fixture(),
     "trade_confirmation": encode(build_trade_confirmation()),
+    "give_up_approve_confirmation": encode(build_give_up_approve_confirmation()),
     "gr_request": encode(build_gr_request()),
     "gr_response": encode(build_gr_response()),
     "secure_box_registration_request": encode(build_secure_box_registration_request()),

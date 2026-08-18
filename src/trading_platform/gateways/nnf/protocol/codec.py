@@ -48,6 +48,7 @@ from trading_platform.gateways.nnf.protocol.messages import (
     ExchangePortfolioRequestMessage,
     ExchangePortfolioResponseMessage,
     GeneralMessageBroadcastMessage,
+    GiveUpResponseMessage,
     GrRequestMessage,
     GrResponseMessage,
     HeartbeatMessage,
@@ -671,6 +672,107 @@ def decode_trade_confirmation(
         raise ValueError(f"trade confirmation packet too short: {len(raw)}")
     kwargs: dict[str, Any] = {"header": header}
     for field in _TRADE_CONFIRM_FIELDS:
+        chunk = raw[field.offset : field.offset + field.size]
+        if _is_string_field(model, field.name):
+            kwargs[field.name] = _unpad_ascii(chunk)
+        else:
+            kwargs[field.name] = struct.unpack(field.fmt, chunk)[0]
+    return model(**kwargs)
+
+
+# ---------------------------------------------------------------------------
+# GIVEUP_RESPONSE encoding (spec Table 105, 122 bytes, transcodes 4506/4507)
+# ---------------------------------------------------------------------------
+
+#: (model attr, struct fmt, byte size, wire offset) transcribed from the
+#: GIVEUP_RESPONSE table: ReasonCode SHORT at 40 then the 79-byte GIVEUP
+#: structure at offset 42.
+_GIVEUP_FIELDS = [
+    _Field("reason_code", ">h", 2, 40),
+    _Field("order_number", ">d", 8, 42),
+    _Field("fill_number", ">i", 4, 50),
+    _Field("instrument_name", "6s", 6, 54),
+    _Field("symbol", "10s", 10, 60),
+    _Field("expiry_date", ">i", 4, 70),
+    _Field("strike_price", ">i", 4, 74),
+    _Field("option_type", "2s", 2, 78),
+    _Field("ca_level", ">h", 2, 80),
+    _Field("fill_volume", ">i", 4, 82),
+    _Field("fill_price", ">i", 4, 86),
+    _Field("broker_id", "5s", 5, 90),
+    # Filler CHAR 1 at 95.
+    _Field("buy_sell", ">h", 2, 96),
+    _Field("book_type", ">h", 2, 98),
+    _Field("last_modified_date_time", ">i", 4, 100),
+    _Field("initiated_by_control", "s", 1, 104),
+    _Field("open_close", "s", 1, 105),
+    # ReservedFiller CHAR 1 at 106.
+    _Field("participant", "12s", 12, 107),
+    _Field("giveup_flag", "s", 1, 119),
+    _Field("deleted", "s", 1, 120),
+    # Reserved CHAR 1 at 121 completes the 122-byte packet.
+]
+
+#: Byte ranges that must remain untouched (filler / reserved regions).
+_GIVEUP_RESERVED_RANGES = [
+    (95, 1),    # Filler
+    (106, 1),   # ReservedFiller
+    (121, 1),   # Reserved CHAR
+]
+
+
+def validate_giveup_layout() -> None:
+    """Assert GIVEUP_RESPONSE invariants (spec Table 105).
+
+    - The packet is exactly 122 bytes.
+    - Defined fields occupy only their assigned byte ranges.
+    - Reserved/filler regions are disjoint from every defined field.
+    """
+    total = 122
+    occupied: list[tuple[int, int]] = []
+    for field in _GIVEUP_FIELDS:
+        assert field.offset >= _HEADER_SIZE, f"{field.name} overlaps header"
+        assert field.offset + field.size <= total, (
+            f"{field.name} exceeds {total} bytes"
+        )
+        occupied.append((field.offset, field.offset + field.size))
+
+    occupied.sort()
+    for (_, prev_end), (start, _end) in zip(occupied, occupied[1:], strict=False):
+        assert start >= prev_end, f"fields overlap at offset {start}"
+
+    for start, size in _GIVEUP_RESERVED_RANGES:
+        reserved_end = start + size
+        assert reserved_end <= total, "reserved range exceeds packet"
+        for field_start, field_end in occupied:
+            assert field_end <= start or field_start >= reserved_end, (
+                f"defined field overlaps reserved range at {start}"
+            )
+
+
+def encode_giveup_response(message: GiveUpResponseMessage) -> bytes:
+    buffer = bytearray(b"\x00" * message.packet_length)
+    buffer[:_HEADER_SIZE] = encode_header(message.build_header())
+    for field in _GIVEUP_FIELDS:
+        value = getattr(message, field.name)
+        packed = (
+            _pad_ascii(value, field.size)
+            if isinstance(value, str)
+            else struct.pack(field.fmt, value)
+        )
+        buffer[field.offset : field.offset + field.size] = packed
+    return bytes(buffer)
+
+
+def decode_giveup_response(
+    raw: bytes,
+    header: MESSAGE_HEADER,
+    model: type[GiveUpResponseMessage] = GiveUpResponseMessage,
+) -> GiveUpResponseMessage:
+    if len(raw) < 122:
+        raise ValueError(f"giveup response packet too short: {len(raw)}")
+    kwargs: dict[str, Any] = {"header": header}
+    for field in _GIVEUP_FIELDS:
         chunk = raw[field.offset : field.offset + field.size]
         if _is_string_field(model, field.name):
             kwargs[field.name] = _unpad_ascii(chunk)
@@ -3442,6 +3544,8 @@ class NNFCodec:
             return encode_order_entry(message)
         if isinstance(message, TradeConfirmationMessage):
             return encode_trade_confirmation(message)
+        if isinstance(message, GiveUpResponseMessage):
+            return encode_giveup_response(message)
         if isinstance(message, PriceModificationMessage):
             return encode_price_mod(message)
         if isinstance(message, ErrorResponseMessage):
@@ -3557,6 +3661,8 @@ class NNFCodec:
             return header, decode_order_entry(raw, header, model)
         if issubclass(model, TradeConfirmationMessage):
             return header, decode_trade_confirmation(raw, header, model)
+        if issubclass(model, GiveUpResponseMessage):
+            return header, decode_giveup_response(raw, header, model)
         if model is EnhncdReportMarketStatsMessage:
             return header, decode_enhncd_report_market_stats(raw, header)
         if model is MktIndexReportMessage:

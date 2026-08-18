@@ -74,6 +74,7 @@ from trading_platform.gateways.nnf.protocol.messages import (
     DownloadHeaderMessage,
     DownloadTrailerMessage,
     ExchangePortfolioResponseMessage,
+    GiveUpApproveConfirmationMessage,
     GrRequestMessage,
     GrResponseMessage,
     HeartbeatMessage,
@@ -1316,6 +1317,47 @@ class FakeExchangeServer:
         for writer in writers:
             for message in sequence:
                 await self._write_packet(writer, codec.encode(message))
+
+    async def push_give_up(
+        self,
+        order_number: int = 1,
+        *,
+        approve: bool = True,
+        participant: str = "CM001",
+    ) -> None:
+        """Push a synthetic give-up confirmation to every connected client.
+
+        Approves (4506, ``giveup_flag`` ``'A'``) or rejects (4507,
+        ``giveup_flag`` ``'R'``) a Clearing-Member trade on behalf of the
+        trading member (spec Chapter 14).
+        """
+        message = GiveUpApproveConfirmationMessage(
+            header=MESSAGE_HEADER(
+                transaction_code=4506 if approve else 4507,
+                message_length=122,
+                trader_id=0,
+            ),
+            reason_code=0,
+            order_number=order_number,
+            fill_number=1,
+            instrument_name="B",
+            symbol="NIFTY",
+            expiry_date=19900,
+            strike_price=-1,
+            option_type="XX",
+            fill_volume=75,
+            fill_price=12000,
+            broker_id="BR001",
+            buy_sell=1,
+            book_type=1,
+            initiated_by_control="N",
+            open_close="O",
+            participant=participant,
+            giveup_flag="A" if approve else "R",
+            deleted="N",
+        )
+        for writer in list(self._connected_writers):
+            await self._write_packet(writer, codec.encode(message))
 
     async def _push_fill(
         self,

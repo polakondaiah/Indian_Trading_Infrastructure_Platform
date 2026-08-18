@@ -15,6 +15,7 @@ from trading_platform.gateways.nnf.protocol.codec import (
     NNFCodec,
     decode,
     encode,
+    validate_giveup_layout,
     validate_oe_layout,
     validate_trade_confirm_layout,
     validate_trade_inq_layout,
@@ -30,6 +31,8 @@ from trading_platform.gateways.nnf.protocol.messages import (
     TRIMMED_TRADE_CONFIRMATION_TR,
     TRIMMED_TRANSCODES,
     ErrorResponseMessage,
+    GiveUpApproveConfirmationMessage,
+    GiveUpRejectConfirmationMessage,
     HeartbeatMessage,
     InvalidMessageLengthResponseMessage,
     MessageDownloadRequest,
@@ -652,3 +655,77 @@ class TestTradeInquiry:
         )
         assert decode(NNF_FIXTURES["trade_mod_request"])[0].transaction_code == 5445
         assert decode(NNF_FIXTURES["trade_cancel_request"])[0].transaction_code == 5440
+
+
+class TestGiveUpResponse:
+    def test_validate_giveup_layout_passes(self) -> None:
+        validate_giveup_layout()
+
+    def test_encoded_giveup_is_exactly_122_bytes(self) -> None:
+        raw = encode(
+            GiveUpApproveConfirmationMessage(header=_header(4506, message_length=122))
+        )
+        assert len(raw) == 122
+
+    def test_giveup_fields_use_assigned_ranges(self) -> None:
+        message = GiveUpApproveConfirmationMessage(
+            header=_header(4506, message_length=122),
+            reason_code=0,
+            order_number=1,
+            fill_number=9,
+            instrument_name="B",
+            symbol="NIFTY",
+            expiry_date=19900,
+            strike_price=-1,
+            option_type="XX",
+            fill_volume=75,
+            fill_price=12000,
+            broker_id="BR001",
+            buy_sell=1,
+            book_type=1,
+            initiated_by_control="N",
+            open_close="O",
+            participant="CM001",
+            giveup_flag="A",
+            deleted="N",
+        )
+        raw = encode(message)
+        # ReasonCode (SHORT @40), OrderNumber (DOUBLE @42), FillNumber (LONG
+        # @50), Symbol (CHAR 10 @60), GiveupFlag (CHAR @119), Deleted @120.
+        assert raw[40:42] == bytes.fromhex("0000")
+        assert raw[42:50] == bytes.fromhex("3ff0000000000000")
+        assert raw[50:54] == bytes.fromhex("00000009")
+        assert raw[60:70] == b"NIFTY     "
+        assert raw[119:121] == b"AN"
+        _, decoded = decode(raw)
+        assert decoded.giveup_flag == "A"
+        assert decoded.symbol == "NIFTY"
+        assert decoded.fill_volume == 75
+        assert decoded.fill_price == 12000
+
+    def test_approve_and_reject_transcodes(self) -> None:
+        approve = encode(
+            GiveUpApproveConfirmationMessage(header=_header(4506, message_length=122))
+        )
+        reject = encode(
+            GiveUpRejectConfirmationMessage(
+                header=_header(4507, message_length=122), giveup_flag="R"
+            )
+        )
+        assert SUPPORTED_TRANSCODES[4506] is GiveUpApproveConfirmationMessage
+        assert SUPPORTED_TRANSCODES[4507] is GiveUpRejectConfirmationMessage
+        header, decoded = decode(approve)
+        assert header.transaction_code == 4506
+        assert isinstance(decoded, GiveUpApproveConfirmationMessage)
+        header, decoded = decode(reject)
+        assert header.transaction_code == 4507
+        assert isinstance(decoded, GiveUpRejectConfirmationMessage)
+        assert decoded.giveup_flag == "R"
+
+    def test_giveup_fixture_decodes(self) -> None:
+        header, decoded = decode(NNF_FIXTURES["give_up_approve_confirmation"])
+        assert header.transaction_code == 4506
+        assert isinstance(decoded, GiveUpApproveConfirmationMessage)
+        assert decoded.giveup_flag == "A"
+        assert decoded.symbol == "NIFTY"
+        assert decoded.fill_volume == 75

@@ -376,6 +376,52 @@ class TradeModificationRejectMessage(TradeConfirmationMessage):
     transaction_code: ClassVar[int] = 2288
 
 
+class GiveUpResponseMessage(MessagePacket):
+    """Give-up approve/reject confirmation (GIVEUP_RESPONSE 4506/4507, 122 bytes).
+
+    Sent to the trading member's terminal when the Clearing Member approves
+    (4506, ``giveup_flag`` ``'A'``) or rejects (4507, ``giveup_flag`` ``'R'``)
+    a participant trade (spec Chapter 14). The 79-byte GIVEUP structure
+    re-identifies the original order and fill.
+    """
+
+    reason_code: int = 0
+    order_number: int = 0
+    fill_number: int = 0
+    instrument_name: str = ""
+    symbol: str = ""
+    expiry_date: int = 0
+    strike_price: int = 0
+    option_type: str = ""
+    ca_level: int = 0
+    fill_volume: int = 0
+    fill_price: int = 0
+    broker_id: str = ""
+    buy_sell: int = 0
+    book_type: int = 0
+    last_modified_date_time: int = 0
+    initiated_by_control: str = ""
+    open_close: str = ""
+    participant: str = ""
+    giveup_flag: str = ""
+    deleted: str = ""
+
+    packet_length: ClassVar[int] = 122
+    transaction_code: ClassVar[int] = 4506
+
+
+class GiveUpApproveConfirmationMessage(GiveUpResponseMessage):
+    """Give-up approval confirmation (GIVEUP_APP_CONFIRM_TM 4506)."""
+
+    transaction_code: ClassVar[int] = 4506
+
+
+class GiveUpRejectConfirmationMessage(GiveUpResponseMessage):
+    """Give-up rejection confirmation (GIVEUP_REJ_CONFIRM_TM 4507)."""
+
+    transaction_code: ClassVar[int] = 4507
+
+
 # ---------------------------------------------------------------------------
 # Trimmed structures (pragma pack(2)) — spec Tables 136-140.
 # ---------------------------------------------------------------------------
@@ -2053,11 +2099,14 @@ SUPPORTED_TRANSCODES: dict[int, type[BaseModel]] = {
     2286: TradeCancellationRejectMessage,
     2287: TradeModificationConfirmationMessage,
     2288: TradeModificationRejectMessage,
-     # Trade modification / cancellation (MS_TRADE_INQ_DATA)
-     2223: TradeErrorResponseMessage,
-     5440: TradeCancellationRequestMessage,
-     5441: TradeCancellationOutMessage,
-     5445: TradeInquiryMessage,
+    # Chapter 14 give-up approve/reject confirmations (GIVEUP_RESPONSE)
+    4506: GiveUpApproveConfirmationMessage,
+    4507: GiveUpRejectConfirmationMessage,
+    # Trade modification / cancellation (MS_TRADE_INQ_DATA)
+    2223: TradeErrorResponseMessage,
+    5440: TradeCancellationRequestMessage,
+    5441: TradeCancellationOutMessage,
+    5445: TradeInquiryMessage,
      # Chapter 4 batch cancel and kill switch (both MS_OE_REQUEST layout)
      9002: BatchOrderCancelMessage,
      2062: KillSwitchMessage,
