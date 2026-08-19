@@ -18,6 +18,7 @@ retransmission.
 from __future__ import annotations
 
 import asyncio
+import ssl
 from contextlib import suppress
 from dataclasses import dataclass, field
 
@@ -37,11 +38,16 @@ class TcpTransport:
     authenticated (MD5 checksum by default, or the Chapter 10 AES-GCM
     transform when ``transform`` is set); the received sequence number is
     tracked so the adapter can detect a gap and request retransmission.
+
+    ``ssl`` attaches a TLS context to the socket (spec Chapter 11 uses TLS 1.3
+    on the gateway-router connection), so the same transport serves both the
+    plain gateway socket and the TLS-protected GR connection.
     """
 
     host: str
     port: int
     transform: FrameTransform | None = None
+    ssl: ssl.SSLContext | None = None
     _reader: asyncio.StreamReader | None = field(default=None, repr=False)
     _writer: asyncio.StreamWriter | None = field(default=None, repr=False)
     sent: list[bytes] = field(default_factory=list, repr=False)
@@ -52,7 +58,7 @@ class TcpTransport:
 
     async def connect(self) -> None:
         self._reader, self._writer = await asyncio.open_connection(
-            self.host, self.port
+            self.host, self.port, ssl=self.ssl
         )
 
     async def send(self, packet: bytes) -> None:

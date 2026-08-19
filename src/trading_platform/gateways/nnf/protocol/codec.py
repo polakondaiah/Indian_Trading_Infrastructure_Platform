@@ -3596,8 +3596,11 @@ def decode_gr_request(raw: bytes, header: MESSAGE_HEADER) -> GrRequestMessage:
 
 
 def encode_gr_response(message: GrResponseMessage) -> bytes:
-    buffer = bytearray(b"\x00" * 124)
-    buffer[: _HEADER_SIZE] = encode_header(message.build_header())
+    size = 136 if message.new_encryption else 124
+    buffer = bytearray(b"\x00" * size)
+    buffer[: _HEADER_SIZE] = encode_header(
+        message.build_header(message_length=size)
+    )
     struct.pack_into(">h", buffer, 40, message.box_id)
     buffer[42:47] = _pad_ascii(message.broker_id, 5)
     buffer[47:48] = _pad_ascii(message.filler, 1)
@@ -3605,13 +3608,33 @@ def encode_gr_response(message: GrResponseMessage) -> bytes:
     struct.pack_into(">i", buffer, 64, message.port)
     buffer[68:76] = _pad_ascii(message.session_key, 8)
     buffer[76:108] = _pad_ascii(message.cryptographic_key, 32)
-    buffer[108:124] = _pad_ascii(message.cryptographic_iv, 16)
+    if message.new_encryption:
+        buffer[108:116] = _pad_ascii(message.static_cryptographic_iv, 8)
+        struct.pack_into(">q", buffer, 116, message.dynamic_cryptographic_iv)
+        buffer[124:136] = _pad_ascii(message.cryptographic_additional_key, 12)
+    else:
+        buffer[108:124] = _pad_ascii(message.cryptographic_iv, 16)
     return bytes(buffer)
 
 
 def decode_gr_response(raw: bytes, header: MESSAGE_HEADER) -> GrResponseMessage:
     if len(raw) < 124:
         raise ValueError(f"GR_RESPONSE packet too short: {len(raw)}")
+    new_encryption = len(raw) >= 136
+    if new_encryption:
+        return GrResponseMessage(
+            header=header,
+            box_id=struct.unpack_from(">h", raw, 40)[0],
+            broker_id=_unpad_ascii(raw[42:47]),
+            filler=_unpad_ascii(raw[47:48]),
+            ip_address=_unpad_ascii(raw[48:64]),
+            port=struct.unpack_from(">i", raw, 64)[0],
+            session_key=_unpad_ascii(raw[68:76]),
+            cryptographic_key=_unpad_ascii(raw[76:108]),
+            static_cryptographic_iv=_unpad_ascii(raw[108:116]),
+            dynamic_cryptographic_iv=struct.unpack_from(">q", raw, 116)[0],
+            cryptographic_additional_key=_unpad_ascii(raw[124:136]),
+        )
     return GrResponseMessage(
         header=header,
         box_id=struct.unpack_from(">h", raw, 40)[0],

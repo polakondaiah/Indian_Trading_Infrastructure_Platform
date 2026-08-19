@@ -120,7 +120,10 @@ Ground truth: `/tmp/opencode/nnf_protocol.txt` (extracted from
 - [x] Box Sign On Request (23000) / Response (23001).
 - [x] User logon with ShowIndex='T' (already partial in loopback).
 - [x] Box Sign Off (20322).
-- [ ] Sequence ordering + reconnection (DR site reconnect).
+- [x] Live connection path: GR request/response (2400/2401) over a short TLS or plain
+  socket, secure-box registration, AES-256-GCM arming after 23008, box sign-on
+  (23000) and user logon; DR-style reconnect re-runs the whole GR + box sequence.
+- [ ] Sequence ordering + retransmission on reconnect.
 
 ### Chapter 12 — Exception handling (partial)
 
@@ -171,9 +174,15 @@ Ground truth: `/tmp/opencode/nnf_protocol.txt` (extracted from
   security open 6013, indices 7207/7203, global indices/contracts 7732/7733, underlying OI
   7130/17130, limit protection 7220, reference price 7338, index master 7325/7326, system
   info 7206, reset userid 5584/5585. Wired into codec, fixtures, loopback streaming, and
-  `market_data/nnf.py` provider.  *committed*. Remaining:
-  order limit update (Ch 4), sequence ordering/reconnect (Ch 11), DR-45 outage verification
-  (Ch 12), member/user kill switch response (Ch 13).
+   `market_data/nnf.py` provider.  *committed*. Remaining:
+   order limit update (Ch 4), sequence ordering/reconnect (Ch 11), DR-45 outage verification
+   (Ch 12), member/user kill switch response (Ch 13).
+- [x] **Phase I** — Live NNF direct-interface path (`nnf_live` backend): 136-byte
+   new-encryption GR_RESPONSE layout + codec branch, `derive_aes_gcm_transform`, TLS
+   option on `TcpTransport`, loopback new-encryption mode with per-connection transform
+   arming, `LiveNnfAdapter`/`LiveNnfConfig` (GR handshake, box login, reconnect), app
+   wiring (config, services, main) and `.env.example`.  *committed*.
+   Remaining: sequence retransmission (Ch 11), DR-45 outage verification (Ch 12).
 
 ## Gates (run after every phase)
 

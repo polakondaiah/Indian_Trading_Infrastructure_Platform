@@ -27,6 +27,8 @@ from trading_platform.execution.services import ExecutionEngine
 from trading_platform.gateways.base import ExecutionGateway
 from trading_platform.gateways.nnf import (
     FakeExchangeServer,
+    LiveNnfAdapter,
+    LiveNnfConfig,
     LoopbackTransport,
     NNFAdapter,
 )
@@ -307,6 +309,66 @@ async def build_nnf_context(
     return context
 
 
+async def build_live_nnf_context(
+    settings: Settings,
+    market_data: MarketDataProvider | None = None,
+) -> AppContext:
+    """Compose the app context over the live NNF direct interface.
+
+    Connects a :class:`LiveNnfAdapter` to the configured gateway-router
+    endpoint and performs the full Chapter 11 box login (GR, secure-box
+    registration, box sign-on) plus user logon. Requires real credentials and
+    network reachability to the exchange endpoint.
+    """
+    adapter: LiveNnfAdapter | None = None
+    session_manager: SessionManager | None = None
+    try:
+        config = LiveNnfConfig(
+            gr_host=settings.nnf_gr_host,
+            gr_port=settings.nnf_gr_port,
+            box_id=settings.nnf_box_id,
+            broker_id=settings.nnf_broker_id,
+            user_id=settings.nnf_user_id,
+            password=settings.nnf_password,
+            new_encryption=settings.nnf_new_encryption,
+            gateway_host=settings.nnf_gateway_host,
+            gateway_port=settings.nnf_gateway_port,
+        )
+        heartbeat = (
+            settings.nnf_heartbeat_interval_seconds
+            if settings.nnf_session_manager
+            else None
+        )
+        adapter = LiveNnfAdapter(config=config, heartbeat_interval_seconds=heartbeat)
+        await adapter.connect()
+        session_manager = await _maybe_wrap_session(settings, adapter)
+    except BaseException:
+        if adapter is not None:
+            with contextlib.suppress(Exception):
+                await adapter.disconnect()
+        raise
+
+    gateway = session_manager if session_manager is not None else adapter
+    try:
+        context = _compose_app_context(
+            settings,
+            market_data,
+            gateway,
+            lambda oms: gateway.set_execution_handler(oms.on_execution),
+            {
+                "nnf_adapter": adapter,
+                "nnf_session_manager": session_manager,
+            },
+        )
+    except BaseException:
+        with contextlib.suppress(Exception):
+            await adapter.disconnect()
+        raise
+
+    set_context(context)
+    return context
+
+
 async def _build_nnf_adapter(
     settings: Settings,
     server: FakeExchangeServer,
@@ -390,7 +452,7 @@ async def shutdown_nnf_resources(context: AppContext) -> None:
 async def _teardown_partial(
     server: FakeExchangeServer,
     transport: LoopbackTransport | None,
-    adapter: NNFAdapter | None,
+    adapter: NNFAdapter | LiveNnfAdapter | None,
     session_manager: SessionManager | None = None,
 ) -> None:
     """Tear down whatever was started during a failed NNF startup."""

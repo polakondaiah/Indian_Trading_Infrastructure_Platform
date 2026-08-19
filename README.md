@@ -240,6 +240,14 @@ and Table 26 field maps):
   continuation + interactive, 7211/17211 spread MBP, 7309 spread master — all wired
   into the `market_data/nnf.py` provider for subscribers.
 - **Reset userid:** 5584 request / 5585 response (Ch 13).
+- **Live path (`nnf_live` backend):** full box-login sequence against a real NNF
+  endpoint — GR request/response (2400/2401) on a short socket (optionally TLS)
+  carrying gateway host/port + session key + crypto material, unencrypted secure-box
+  registration (23008), AES-256-GCM arming (new-encryption 136-byte GR layout), box
+  sign-on (23000) and user logon, with DR-style `reconnect()` that re-runs the whole
+  sequence. `LiveNnfAdapter`/`LiveNnfConfig` in `gateways/nnf/live.py`; wired via
+  `build_live_nnf_context`, `TRADING_GATEWAY_BACKEND=nnf_live` and the
+  `NNF_GR_HOST`/`NNF_GR_PORT`/`NNF_BOX_ID`/`NNF_NEW_ENCRYPTION` settings.
 
 The `FakeExchangeServer` keeps deterministic session/order state, assigns
 incrementing NNF order numbers, and validates every modification/cancellation
@@ -250,7 +258,9 @@ split via `fill_chunks`); `fill()` injects a manual fill. The loopback
 exercises the wire protocol and transport integration only.
 
 **Intentionally unsupported (no live NSE compatibility):** real NSE socket
-connectivity/credentials, the exchange encryption and MD5 hashing, the 234-byte
-MS_TRADE_INQ_DATA trade-error structure (2223), real instrument-master token
-sourcing, trimmed structures (20000/20040/20070/20073/20074/20075), and the
-Redis event bus.
+connectivity/credentials, the 234-byte MS_TRADE_INQ_DATA trade-error structure
+(2223), real instrument-master token sourcing, trimmed structures
+(20000/20040/20070/20073/20074/20075), and the Redis event bus. Note the loopback
+exercises the wire protocol and transport integration only; the `nnf_live`
+backend targets a real endpoint but still needs exchange-issued credentials and
+network reachability.

@@ -426,6 +426,29 @@ def build_gr_response() -> GrResponseMessage:
     )
 
 
+def build_gr_response_new_encryption() -> GrResponseMessage:
+    """A gateway router response with the new-encryption layout (2401, 136 bytes).
+
+    Carries the AES-256-GCM material (static/dynamic IV + additional key) the
+    member application uses to initialise the Chapter 10 transform.
+    """
+    return GrResponseMessage(
+        header=MESSAGE_HEADER(
+            transaction_code=2401,
+            message_length=136,
+        ),
+        box_id=100,
+        broker_id="BR001",
+        ip_address="127.0.0.1",
+        port=15000,
+        session_key="SESSKEY1",
+        cryptographic_key="0123456789ABCDEF" * 2,
+        static_cryptographic_iv="STATIC12",
+        dynamic_cryptographic_iv=100,
+        cryptographic_additional_key="AADDATA12XYZ",
+    )
+
+
 def build_secure_box_registration_request() -> SecureBoxRegistrationRequestMessage:
     """A synthetic secure box registration per MS_SECURE_BOX_REGISTRATION (23008)."""
     return SecureBoxRegistrationRequestMessage(
@@ -656,6 +679,7 @@ NNF_FIXTURES: dict[str, bytes] = {
     "give_up_approve_confirmation": encode(build_give_up_approve_confirmation()),
     "gr_request": encode(build_gr_request()),
     "gr_response": encode(build_gr_response()),
+    "gr_response_new_encryption": encode(build_gr_response_new_encryption()),
     "secure_box_registration_request": encode(build_secure_box_registration_request()),
     "secure_box_registration_response": encode(build_secure_box_registration_response()),
     "box_sign_on_request": encode(build_box_sign_on_request()),

@@ -22,6 +22,7 @@ from __future__ import annotations
 
 from trading_platform.gateways.nnf.adapter import NNFAdapter, OfflineTransport
 from trading_platform.gateways.nnf.fixtures import NNF_FIXTURES
+from trading_platform.gateways.nnf.live import LiveNnfAdapter, LiveNnfConfig
 from trading_platform.gateways.nnf.loopback import (
     BroadcastInstrumentConfig,
     FakeBroadcastServer,
@@ -54,6 +55,8 @@ __all__ = [
     "NNF_FIXTURES",
     "NNFAdapter",
     "OfflineTransport",
+    "LiveNnfAdapter",
+    "LiveNnfConfig",
     "FakeExchangeServer",
     "LoopbackTransport",
     "TcpTransport",

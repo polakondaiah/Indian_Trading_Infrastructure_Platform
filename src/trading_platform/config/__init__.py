@@ -30,6 +30,7 @@ class Settings(BaseSettings):
     #   "paper" (default)        - paper simulation for all orders
     #   "nnf_loopback"           - loopback NNF adapter for all orders
     #   "nnf_router"             - OrderRouter: NSE futures -> NNF, else paper
+    #   "nnf_live"               - live NNF direct interface (box login + TCP)
     gateway_backend: str = "paper"
 
     # NNF loopback demo credentials/config (local demo only, no live NSE).
@@ -37,6 +38,17 @@ class Settings(BaseSettings):
     nnf_broker_id: str = "BR001"
     nnf_password: str = "Neat@FO1"
     nnf_auto_fill: bool = True
+
+    # Live NNF direct-interface connection (Ch 11). Requires exchange-issued
+    # credentials and reachability to the gateway-router host/port.
+    nnf_gr_host: str = "127.0.0.1"
+    nnf_gr_port: int = 0
+    nnf_box_id: int = 0
+    #: Enable the new AES-256-GCM encryption methodology (spec Ch 10/11).
+    nnf_new_encryption: bool = True
+    #: Optional override of the gateway host/port returned by the GR response.
+    nnf_gateway_host: str | None = None
+    nnf_gateway_port: int | None = None
 
     # When enabled the NNF adapter is wrapped in a SessionManager that watches
     # its liveness and reconnects automatically on a dropped connection.

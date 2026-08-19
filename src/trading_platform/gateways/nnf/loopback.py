@@ -41,6 +41,10 @@ from trading_platform.gateways.nnf.protocol.broadcast import (
     pack_broadcast_envelope,
 )
 from trading_platform.gateways.nnf.protocol.codec import NNFCodec, decode_header
+from trading_platform.gateways.nnf.protocol.encryption import (
+    AesGcmTransform,
+    derive_aes_gcm_transform,
+)
 from trading_platform.gateways.nnf.protocol.framing import (
     FrameTransform,
     build_direct_frame,
@@ -252,6 +256,13 @@ class FakeExchangeServer:
     #: frames. When set, every frame on the wire is encrypted and the transport
     #: header carries the authentication tag instead of the MD5 checksum.
     direct_transform: FrameTransform | None = None
+    #: New-encryption mode (spec Ch 11): the exchange issues AES-256-GCM
+    #: material in the GR response and arms its transform only after the
+    #: unencrypted SECURE_BOX_REGISTRATION_REQUEST (the "first message after
+    #: connecting through TCP"); every later frame is encrypted/authenticated.
+    #: The transform is derived from the same material returned in GR, so a
+    #: live client building its transform from the GR response stays in sync.
+    new_encryption: bool = False
     #: When enabled the exchange pushes the interactive-style Chapter 9 master
     #: data packets (SECURITY_OPEN_PRICE 6013, BCAST_INDEX_MSTR_CHG 7325 and
     #: BCAST_INDEX_MAP_TABLE 7326) immediately after a successful sign-on.
@@ -261,6 +272,13 @@ class FakeExchangeServer:
     _writers: dict[int, asyncio.StreamWriter] = field(default_factory=dict, repr=False)
     _connected_writers: list[asyncio.StreamWriter] = field(
         default_factory=list, repr=False
+    )
+    #: Per-connection active AES-GCM transform. In new-encryption mode the
+    #: exchange arms each connection's transform individually after its
+    #: unencrypted secure-box registration, so reconnects do not leak a stale
+    #: armed transform across connections.
+    _writer_transforms: dict[asyncio.StreamWriter, FrameTransform] = field(
+        default_factory=dict, repr=False
     )
     _next_order_number: int = field(default=1, repr=False)
     _connections: int = field(default=0, repr=False)
@@ -305,11 +323,19 @@ class FakeExchangeServer:
         self._connections += 1
         self._connected_writers.append(writer)
         signed_on = False
+        # Per-connection active transform: starts at the configured static
+        # ``direct_transform`` (encrypted-from-frame-1 tests) and, in
+        # new-encryption mode, is armed after the unencrypted secure-box
+        # registration. Tracking it per connection keeps a reconnect from
+        # reusing a stale armed transform.
+        active_transform = self.direct_transform
         try:
             while True:
                 try:
                     if self.direct_framing:
-                        packet = await self._read_direct_packet(reader)
+                        packet = await self._read_direct_packet(
+                            reader, transform=active_transform
+                        )
                     else:
                         packet, _is_trimmed = await read_any_frame(reader)
                 except (
@@ -327,11 +353,27 @@ class FakeExchangeServer:
                             codec.encode(response),
                             sequence=0,
                             record_history=False,
+                            transform=active_transform,
                         )
                     continue
                 response = self._dispatch(transcode, message, signed_on)
+                if (
+                    self.new_encryption
+                    and transcode == 23008
+                    and active_transform is None
+                ):
+                    # New-encryption arming: the secure-box registration is
+                    # the only unencrypted message; arm this connection's
+                    # transform from the material already issued in GR so every
+                    # later frame (its response included) is encrypted.
+                    active_transform = self._new_encryption_transform()
+                    self._writer_transforms[writer] = active_transform
                 if response is not None:
-                    await self._write_packet(writer, codec.encode(response))
+                    await self._write_packet(
+                        writer,
+                        codec.encode(response),
+                        transform=active_transform,
+                    )
                     if isinstance(
                         response, (OrderConfirmationMessage, TrimmedOrderResponseMessage)
                     ):
@@ -344,18 +386,23 @@ class FakeExchangeServer:
                     signed_on = True
                     if self.push_master_data_on_sign_on:
                         for master in self._push_signed_on_master_data():
-                            await self._write_packet(writer, master)
+                            await self._write_packet(
+                                writer, master, transform=active_transform
+                            )
         finally:
             with contextlib.suppress(ValueError):
                 self._connected_writers.remove(writer)
+            self._writer_transforms.pop(writer, None)
             writer.close()
             with contextlib.suppress(ConnectionError, RuntimeError):
                 await writer.wait_closed()
 
-    async def _read_direct_packet(self, reader: asyncio.StreamReader) -> bytes:
+    async def _read_direct_packet(
+        self, reader: asyncio.StreamReader, *, transform: FrameTransform | None
+    ) -> bytes:
         """Read one direct-interface frame and return its message data."""
         _sequence, message_data = await read_direct_frame(
-            reader, transform=self.direct_transform
+            reader, transform=transform
         )
         return message_data
 
@@ -374,6 +421,7 @@ class FakeExchangeServer:
         *,
         sequence: int | None = None,
         record_history: bool = True,
+        transform: FrameTransform | None = None,
     ) -> None:
         """Send a response, wrapping it in the direct-interface header if needed.
 
@@ -381,7 +429,15 @@ class FakeExchangeServer:
         (used by download stream records, which are replays and must not advance
         the counter that drives client gap detection). ``record_history``
         controls whether the frame is added to the retransmission history.
+        ``transform`` is the per-connection active transform (armed after the
+        secure-box registration in new-encryption mode); when omitted it falls
+        back to the connection's recorded transform or the static
+        ``direct_transform``.
         """
+        if transform is None:
+            transform = self._writer_transforms.get(
+                writer, self.direct_transform
+            )
         if self.direct_framing:
             seq = sequence if sequence is not None else self._next_direct_sequence
             if sequence is None:
@@ -392,7 +448,7 @@ class FakeExchangeServer:
                 self.drop_frames -= 1
                 await writer.drain()
                 return
-            writer.write(build_direct_frame(packet, seq, transform=self.direct_transform))
+            writer.write(build_direct_frame(packet, seq, transform=transform))
         else:
             if self.drop_frames > 0 and record_history:
                 self.drop_frames -= 1
@@ -665,12 +721,34 @@ class FakeExchangeServer:
         address, session key and cryptographic material on the SSL control
         connection. The loopback exchange reuses its own bound port so the
         client can reconnect and complete the box login sequence.
+
+        In new-encryption mode the response carries the 136-byte AES-256-GCM
+        layout (static/dynamic IV + additional key); the client derives its
+        transform from these fields and the exchange arms the same transform
+        after the unencrypted secure-box registration.
         """
         request = (
             message
             if isinstance(message, GrRequestMessage)
             else GrRequestMessage(header=MESSAGE_HEADER(transaction_code=2400, message_length=48))
         )
+        if self.new_encryption:
+            return GrResponseMessage(
+                header=MESSAGE_HEADER(
+                    transaction_code=2401,
+                    message_length=136,
+                    error_code=0,
+                ),
+                box_id=request.box_id,
+                broker_id=request.broker_id,
+                ip_address=self.host,
+                port=self.bound_port,
+                session_key="SESSKEY1",
+                cryptographic_key="0123456789ABCDEF0123456789ABCDEF",
+                static_cryptographic_iv="STATIC12",
+                dynamic_cryptographic_iv=100,
+                cryptographic_additional_key="AADDATA12XYZ",
+            )
         return GrResponseMessage(
             header=MESSAGE_HEADER(
                 transaction_code=2401,
@@ -684,6 +762,32 @@ class FakeExchangeServer:
             session_key="SESSKEY1",
             cryptographic_key="0123456789ABCDEF0123456789ABCDEF",
             cryptographic_iv="0123456789ABCDEF",
+        )
+
+    def _new_encryption_transform(self) -> AesGcmTransform:
+        """Build the exchange-side AES-GCM transform from the GR material.
+
+        The material must match what :meth:`_gr_response` issues, so a live
+        client deriving its transform from the GR response (via
+        :func:`derive_aes_gcm_transform`) stays in sync with the exchange.
+        """
+        return derive_aes_gcm_transform(
+            GrResponseMessage(
+                header=MESSAGE_HEADER(
+                    transaction_code=2401,
+                    message_length=136,
+                    error_code=0,
+                ),
+                box_id=0,
+                broker_id="",
+                ip_address="",
+                port=0,
+                session_key="SESSKEY1",
+                cryptographic_key="0123456789ABCDEF0123456789ABCDEF",
+                static_cryptographic_iv="STATIC12",
+                dynamic_cryptographic_iv=100,
+                cryptographic_additional_key="AADDATA12XYZ",
+            )
         )
 
     def _secure_box_registration_response(

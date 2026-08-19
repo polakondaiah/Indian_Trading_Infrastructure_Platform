@@ -25,9 +25,13 @@ from __future__ import annotations
 
 import struct
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+if TYPE_CHECKING:
+    from trading_platform.gateways.nnf.protocol.messages import GrResponseMessage
 
 #: Size of the AES-256 session key in bytes.
 KEY_LEN = 32
@@ -113,3 +117,20 @@ class AesGcmTransform:
             )
         except InvalidTag as exc:
             raise DecryptionError("GCM authentication tag mismatch") from exc
+
+
+def derive_aes_gcm_transform(gr_response: GrResponseMessage) -> AesGcmTransform:
+    """Build the Chapter 10 transform from a new-encryption GR response.
+
+    The GR response (136-byte layout) carries the AES-256 key, the 8-byte
+    static IV, the 8-byte dynamic IV (initial message counter) and the 12-byte
+    additional key (AAD). Each string field is encoded with latin-1 to recover
+    the exact byte values carried on the wire; both peers derive the same
+    transform from the same GR response, so their per-message IVs agree.
+    """
+    return AesGcmTransform(
+        key=gr_response.cryptographic_key.encode("latin-1"),
+        static_iv=gr_response.static_cryptographic_iv.encode("latin-1"),
+        aad=gr_response.cryptographic_additional_key.encode("latin-1"),
+        dynamic_iv=gr_response.dynamic_cryptographic_iv,
+    )

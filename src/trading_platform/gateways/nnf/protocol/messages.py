@@ -2172,11 +2172,17 @@ class GrRequestMessage(MessagePacket):
 
 
 class GrResponseMessage(MessagePacket):
-    """Gateway router response (GR_RESPONSE 2401, 124 bytes existing encryption).
+    """Gateway router response (GR_RESPONSE 2401).
 
-    Carries the allocated gateway server IP/port plus the session key and
-    cryptographic key/IV used to encrypt and authenticate every subsequent
-    message on the gateway connection.
+    Two wire layouts exist (spec Ch 11):
+
+    - existing encryption, 124 bytes: ``cryptographic_iv`` (CHAR[16]).
+    - new encryption, 136 bytes: an 8-byte static IV, an 8-byte dynamic IV
+      (LLONG) and a 12-byte cryptographic additional key, used to drive the
+      AES-256-GCM :class:`~trading_platform.gateways.nnf.protocol.encryption.AesGcmTransform`.
+
+    The codec selects the layout from the header length, so one message class
+    models both.
     """
 
     box_id: int = 0
@@ -2187,9 +2193,22 @@ class GrResponseMessage(MessagePacket):
     session_key: str = ""
     cryptographic_key: str = ""
     cryptographic_iv: str = ""
+    #: New-encryption material (136-byte layout only).
+    static_cryptographic_iv: str = ""
+    dynamic_cryptographic_iv: int = 0
+    cryptographic_additional_key: str = ""
 
     packet_length: ClassVar[int] = 124
     transaction_code: ClassVar[int] = 2401
+
+    @property
+    def new_encryption(self) -> bool:
+        """True when the new-encryption (136-byte) material is populated."""
+        return bool(
+            self.static_cryptographic_iv
+            or self.dynamic_cryptographic_iv
+            or self.cryptographic_additional_key
+        )
 
 
 class SecureBoxRegistrationRequestMessage(MessagePacket):

@@ -16,6 +16,7 @@ from trading_platform.application.market_service import (
 )
 from trading_platform.application.services import (
     build_context,
+    build_live_nnf_context,
     build_nnf_context,
     build_router_context,
     shutdown_nnf_resources,
@@ -36,6 +37,8 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
             context = await build_nnf_context(settings, market_data=provider)
         elif settings.gateway_backend == "nnf_router":
             context = await build_router_context(settings, market_data=provider)
+        elif settings.gateway_backend == "nnf_live":
+            context = await build_live_nnf_context(settings, market_data=provider)
         else:
             context = build_context(settings, market_data=provider)
         context.extra["market_data"] = provider
@@ -73,7 +76,7 @@ def _gateway_status(ctx: AppContext) -> dict:
         connected = gateway is not None
         session_active = bool(getattr(gateway, "session_active", False)) if gateway else False
     elif adapter is not None:
-        connected = bool(getattr(adapter, "connected", False))
+        connected = bool(getattr(adapter, "is_connected", False))
     else:
         connected = backend in ("paper", "nnf_loopback", "nnf_router")
     return {
