@@ -171,7 +171,7 @@ Ground truth: `/tmp/opencode/nnf_protocol.txt` (extracted from
   security open 6013, indices 7207/7203, global indices/contracts 7732/7733, underlying OI
   7130/17130, limit protection 7220, reference price 7338, index master 7325/7326, system
   info 7206, reset userid 5584/5585. Wired into codec, fixtures, loopback streaming, and
-  `market_data/nnf.py` provider.  *pending commit*. Remaining:
+  `market_data/nnf.py` provider.  *committed*. Remaining:
   order limit update (Ch 4), sequence ordering/reconnect (Ch 11), DR-45 outage verification
   (Ch 12), member/user kill switch response (Ch 13).
 
