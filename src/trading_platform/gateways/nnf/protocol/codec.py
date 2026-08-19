@@ -23,40 +23,63 @@ from trading_platform.gateways.nnf.protocol.messages import (
     MESSAGE_HEADER,
     SUPPORTED_TRANSCODES,
     TRIMMED_TRANSCODES,
+    BcastCasRefPriceMessage,
+    BcastEnhncdMarketWatchMessage,
+    BcastEnhncdUnderlyingOiMessage,
+    BcastIndexMapDetails,
+    BcastIndexMapTableMessage,
+    BcastIndexMasterChangeMessage,
+    BcastIndicesMessage,
+    BcastIndustryIndicesMessage,
+    BcastLimitPriceProtectionRangeMessage,
+    BcastMarketWatchMessage,
     BcastMboMbpMessage,
     BcastOnlyMbpMessage,
     BcastTickerMessage,
+    BcastUnderlyingOiMessage,
     BoxSignOffMessage,
     BoxSignOnRequestMessage,
     BoxSignOnResponseMessage,
     BranchLimits,
     BranchOrderValueLimitUpdateMessage,
     BroadcastContMessage,
+    BroadcastSystemInfoMessage,
     BroadcastTurnoverExceededMessage,
     BroadcastVctMessage,
     ColUserStatusChangeRequest,
     ColUserStatusChangeResponse,
     ContractDescription,
+    ContractDetails,
     DownloadDataMessage,
     DownloadHeaderMessage,
     DownloadTrailerMessage,
     EnhancedSpdMbpLevel,
     EnhancedSpreadMbpMessage,
+    EnhncdMarketWatchRecord,
     EnhncdMktStatsData,
+    EnhncdMktWiseInfo,
+    EnhncdOpenInterestRecord,
     EnhncdReportMarketStatsMessage,
     ErrorResponseMessage,
     ExchangePortfolioRequestMessage,
     ExchangePortfolioResponseMessage,
     GeneralMessageBroadcastMessage,
     GiveUpResponseMessage,
+    GlobalContractsMessage,
+    GlobalIndexDetails,
+    GlobalIndicesMessage,
     GrRequestMessage,
     GrResponseMessage,
     HeartbeatMessage,
+    IndexDetailsDownload,
     IndustryIndexData,
     IndustryIndexReportMessage,
+    IndustryIndices,
     InstrumentMasterUpdateMessage,
     InvalidMessageLengthResponseMessage,
+    LimitPriceProtectionRangeDetails,
     MarketStatus,
+    MarketWatchRecord,
     MboInfo,
     MbpInfo,
     MbpInformation,
@@ -64,12 +87,15 @@ from trading_platform.gateways.nnf.protocol.messages import (
     MessagePacket,
     MktIndexReportMessage,
     MktStatsData,
+    MktWiseInfo,
+    MsIndices,
     NormalOrderLimitUpdateMessage,
     OnlyMbpData,
+    OpenInterestRecord,
     OrderEntryMessage,
     ParticipantMasterUpdateMessage,
     PortfolioData,
-PriceModificationMessage,
+    PriceModificationMessage,
     QuickAckResponseMessage,
     ReportHeaderMessage,
     ReportMarketStatsMessage,
@@ -81,6 +107,7 @@ PriceModificationMessage,
     SecureBoxRegistrationRequestMessage,
     SecureBoxRegistrationResponseMessage,
     SecurityMasterUpdateMessage,
+    SecurityOpenMessage,
     SecurityStatusUpdateMessage,
     SignOffMessage,
     SignOffOutMessage,
@@ -99,6 +126,7 @@ PriceModificationMessage,
     SystemInfoRequestMessage,
     TickerIndexInfo,
     TokenAndEligibility,
+    TokenAndRefPrice,
     TradeConfirmationMessage,
     TradeInquiryMessage,
     TraderInteractiveMessage,
@@ -1614,6 +1642,709 @@ def decode_bcast_ticker(raw: bytes, header: BCAST_HEADER) -> BcastTickerMessage:
 
 
 # ---------------------------------------------------------------------------
+# Chapter 9 broadcast: market watch (7201 / 17201)
+# ---------------------------------------------------------------------------
+
+
+def _encode_mkt_wise_info(info: MktWiseInfo) -> bytes:
+    return struct.pack(
+        ">hiiiiii",
+        info.st_indicator,
+        info.buy_volume,
+        info.buy_price,
+        info.sell_volume,
+        info.sell_price,
+        info.last_trade_price,
+        info.last_trade_time,
+    )
+
+
+def _decode_mkt_wise_info(raw: bytes, offset: int) -> MktWiseInfo:
+    (
+        st_indicator,
+        buy_volume,
+        buy_price,
+        sell_volume,
+        sell_price,
+        last_trade_price,
+        last_trade_time,
+    ) = struct.unpack_from(">hiiiiii", raw, offset)
+    return MktWiseInfo(
+        st_indicator=st_indicator,
+        buy_volume=buy_volume,
+        buy_price=buy_price,
+        sell_volume=sell_volume,
+        sell_price=sell_price,
+        last_trade_price=last_trade_price,
+        last_trade_time=last_trade_time,
+    )
+
+
+def _encode_enhncd_mkt_wise_info(info: EnhncdMktWiseInfo) -> bytes:
+    return struct.pack(
+        ">hqiqiii",
+        info.st_indicator,
+        info.buy_volume,
+        info.buy_price,
+        info.sell_volume,
+        info.sell_price,
+        info.last_trade_price,
+        info.last_trade_time,
+    )
+
+
+def _decode_enhncd_mkt_wise_info(raw: bytes, offset: int) -> EnhncdMktWiseInfo:
+    (
+        st_indicator,
+        buy_volume,
+        buy_price,
+        sell_volume,
+        sell_price,
+        last_trade_price,
+        last_trade_time,
+    ) = struct.unpack_from(">hqiqiii", raw, offset)
+    return EnhncdMktWiseInfo(
+        st_indicator=st_indicator,
+        buy_volume=buy_volume,
+        buy_price=buy_price,
+        sell_volume=sell_volume,
+        sell_price=sell_price,
+        last_trade_price=last_trade_price,
+        last_trade_time=last_trade_time,
+    )
+
+
+def encode_bcast_market_watch(message: BcastMarketWatchMessage) -> bytes:
+    buffer = bytearray(b"\x00" * 498)
+    buffer[:_HEADER_SIZE] = encode_bcast_header(message.build_header())
+    struct.pack_into(">h", buffer, 40, message.no_of_records)
+    for index, record in enumerate(message.records[:4]):
+        offset = 42 + index * 114
+        struct.pack_into(">i", buffer, offset, record.token)
+        for info_index, info in enumerate(record.mkt_wise_infos[:3]):
+            buffer[offset + 4 + info_index * 34 : offset + 4 + (info_index + 1) * 34] = (
+                _encode_enhncd_mkt_wise_info(info)
+            )
+        struct.pack_into(">q", buffer, offset + 106, record.open_interest)
+    return bytes(buffer)
+
+
+def decode_bcast_market_watch(
+    raw: bytes, header: BCAST_HEADER
+) -> BcastMarketWatchMessage:
+    if len(raw) < 498:
+        raise ValueError(f"market watch packet too short: {len(raw)}")
+    no_of_records = struct.unpack_from(">h", raw, 40)[0]
+    records: list[MarketWatchRecord] = []
+    for index in range(min(no_of_records, 4)):
+        offset = 42 + index * 114
+        infos = [
+            _decode_enhncd_mkt_wise_info(raw, offset + 4 + info_index * 34)
+            for info_index in range(3)
+        ]
+        records.append(
+            MarketWatchRecord(
+                token=struct.unpack_from(">i", raw, offset)[0],
+                mkt_wise_infos=infos,
+                open_interest=struct.unpack_from(">q", raw, offset + 106)[0],
+            )
+        )
+    return BcastMarketWatchMessage(
+        header=header, no_of_records=no_of_records, records=records
+    )
+
+
+def encode_bcast_enhncd_market_watch(
+    message: BcastEnhncdMarketWatchMessage,
+) -> bytes:
+    buffer = bytearray(b"\x00" * 492)
+    buffer[:_HEADER_SIZE] = encode_bcast_header(message.build_header())
+    struct.pack_into(">h", buffer, 40, message.no_of_records)
+    for index, record in enumerate(message.records[:5]):
+        offset = 42 + index * 90
+        struct.pack_into(">i", buffer, offset, record.token)
+        for info_index, info in enumerate(record.mkt_wise_infos[:3]):
+            buffer[offset + 4 + info_index * 26 : offset + 4 + (info_index + 1) * 26] = (
+                _encode_mkt_wise_info(info)
+            )
+        struct.pack_into(">q", buffer, offset + 82, record.open_interest)
+    return bytes(buffer)
+
+
+def decode_bcast_enhncd_market_watch(
+    raw: bytes, header: BCAST_HEADER
+) -> BcastEnhncdMarketWatchMessage:
+    if len(raw) < 492:
+        raise ValueError(f"enhanced market watch packet too short: {len(raw)}")
+    no_of_records = struct.unpack_from(">h", raw, 40)[0]
+    records: list[EnhncdMarketWatchRecord] = []
+    for index in range(min(no_of_records, 5)):
+        offset = 42 + index * 90
+        infos = [
+            _decode_mkt_wise_info(raw, offset + 4 + info_index * 26)
+            for info_index in range(3)
+        ]
+        records.append(
+            EnhncdMarketWatchRecord(
+                token=struct.unpack_from(">i", raw, offset)[0],
+                mkt_wise_infos=infos,
+                open_interest=struct.unpack_from(">q", raw, offset + 82)[0],
+            )
+        )
+    return BcastEnhncdMarketWatchMessage(
+        header=header, no_of_records=no_of_records, records=records
+    )
+
+
+# ---------------------------------------------------------------------------
+# Chapter 9 broadcast: multiple / industry index (7207 / 7203)
+# ---------------------------------------------------------------------------
+
+
+def _encode_ms_indices(info: MsIndices) -> bytes:
+    buffer = bytearray(b"\x00" * 71)
+    buffer[0:21] = _pad_ascii(info.index_name, 21)
+    struct.pack_into(">i", buffer, 21, info.index_value)
+    struct.pack_into(">i", buffer, 25, info.high_index_value)
+    struct.pack_into(">i", buffer, 29, info.low_index_value)
+    struct.pack_into(">i", buffer, 33, info.opening_index)
+    struct.pack_into(">i", buffer, 37, info.closing_index)
+    struct.pack_into(">i", buffer, 41, info.percent_change)
+    struct.pack_into(">i", buffer, 45, info.yearly_high)
+    struct.pack_into(">i", buffer, 49, info.yearly_low)
+    struct.pack_into(">i", buffer, 53, info.no_of_upmoves)
+    struct.pack_into(">i", buffer, 57, info.no_of_downmoves)
+    struct.pack_into(">d", buffer, 61, info.market_capitalisation)
+    buffer[69:70] = _pad_ascii(info.net_change_indicator, 1)
+    buffer[70:71] = _pad_ascii(info.reserved, 1)
+    return bytes(buffer)
+
+
+def _decode_ms_indices(raw: bytes, offset: int) -> MsIndices:
+    return MsIndices(
+        index_name=_unpad_ascii(raw[offset : offset + 21]),
+        index_value=struct.unpack_from(">i", raw, offset + 21)[0],
+        high_index_value=struct.unpack_from(">i", raw, offset + 25)[0],
+        low_index_value=struct.unpack_from(">i", raw, offset + 29)[0],
+        opening_index=struct.unpack_from(">i", raw, offset + 33)[0],
+        closing_index=struct.unpack_from(">i", raw, offset + 37)[0],
+        percent_change=struct.unpack_from(">i", raw, offset + 41)[0],
+        yearly_high=struct.unpack_from(">i", raw, offset + 45)[0],
+        yearly_low=struct.unpack_from(">i", raw, offset + 49)[0],
+        no_of_upmoves=struct.unpack_from(">i", raw, offset + 53)[0],
+        no_of_downmoves=struct.unpack_from(">i", raw, offset + 57)[0],
+        market_capitalisation=struct.unpack_from(">d", raw, offset + 61)[0],
+        net_change_indicator=_unpad_ascii(raw[offset + 69 : offset + 70]),
+        reserved=_unpad_ascii(raw[offset + 70 : offset + 71]),
+    )
+
+
+def encode_bcast_indices(message: BcastIndicesMessage) -> bytes:
+    buffer = bytearray(b"\x00" * 468)
+    buffer[:_HEADER_SIZE] = encode_bcast_header(message.build_header())
+    struct.pack_into(">h", buffer, 40, message.number_of_records)
+    for index, info in enumerate(message.records[:6]):
+        buffer[42 + index * 71 : 42 + (index + 1) * 71] = _encode_ms_indices(info)
+    return bytes(buffer)
+
+
+def decode_bcast_indices(raw: bytes, header: BCAST_HEADER) -> BcastIndicesMessage:
+    if len(raw) < 468:
+        raise ValueError(f"indices packet too short: {len(raw)}")
+    number_of_records = struct.unpack_from(">h", raw, 40)[0]
+    records = [
+        _decode_ms_indices(raw, 42 + index * 71)
+        for index in range(min(number_of_records, 6))
+    ]
+    return BcastIndicesMessage(
+        header=header, number_of_records=number_of_records, records=records
+    )
+
+
+def _encode_industry_indices(info: IndustryIndices) -> bytes:
+    buffer = bytearray(b"\x00" * 20)
+    buffer[0:15] = _pad_ascii(info.industry_name, 15)
+    struct.pack_into(">i", buffer, 15, info.index_value)
+    buffer[19:20] = _pad_ascii(info.reserved, 1)
+    return bytes(buffer)
+
+
+def _decode_industry_indices(raw: bytes, offset: int) -> IndustryIndices:
+    return IndustryIndices(
+        industry_name=_unpad_ascii(raw[offset : offset + 15]),
+        index_value=struct.unpack_from(">i", raw, offset + 15)[0],
+        reserved=_unpad_ascii(raw[offset + 19 : offset + 20]),
+    )
+
+
+def encode_bcast_industry_indices(message: BcastIndustryIndicesMessage) -> bytes:
+    buffer = bytearray(b"\x00" * 442)
+    buffer[:_HEADER_SIZE] = encode_bcast_header(message.build_header())
+    struct.pack_into(">h", buffer, 40, message.no_of_recs)
+    for index, info in enumerate(message.records[:20]):
+        buffer[42 + index * 20 : 42 + (index + 1) * 20] = _encode_industry_indices(info)
+    return bytes(buffer)
+
+
+def decode_bcast_industry_indices(
+    raw: bytes, header: BCAST_HEADER
+) -> BcastIndustryIndicesMessage:
+    if len(raw) < 442:
+        raise ValueError(f"industry indices packet too short: {len(raw)}")
+    no_of_recs = struct.unpack_from(">h", raw, 40)[0]
+    records = [
+        _decode_industry_indices(raw, 42 + index * 20)
+        for index in range(min(no_of_recs, 20))
+    ]
+    return BcastIndustryIndicesMessage(
+        header=header, no_of_recs=no_of_recs, records=records
+    )
+
+
+# ---------------------------------------------------------------------------
+# Chapter 9 broadcast: global indices and contracts (7732 / 7733)
+# ---------------------------------------------------------------------------
+
+
+def encode_global_indices(message: GlobalIndicesMessage) -> bytes:
+    buffer = bytearray(b"\x00" * 138)
+    buffer[:_HEADER_SIZE] = encode_header(message.build_header())
+    details = message.index_details
+    struct.pack_into(">i", buffer, 40, details.token)
+    buffer[44:94] = _pad_ascii(details.name, 50)
+    struct.pack_into(">i", buffer, 94, details.open)
+    struct.pack_into(">i", buffer, 98, details.high)
+    struct.pack_into(">i", buffer, 102, details.low)
+    struct.pack_into(">i", buffer, 106, details.last)
+    struct.pack_into(">i", buffer, 110, details.close)
+    struct.pack_into(">i", buffer, 114, details.prev_close)
+    struct.pack_into(">i", buffer, 118, details.life_high)
+    struct.pack_into(">i", buffer, 122, details.life_low)
+    return bytes(buffer)
+
+
+def decode_global_indices(raw: bytes, header: MESSAGE_HEADER) -> GlobalIndicesMessage:
+    if len(raw) < 138:
+        raise ValueError(f"global indices packet too short: {len(raw)}")
+    return GlobalIndicesMessage(
+        header=header,
+        index_details=GlobalIndexDetails(
+            token=struct.unpack_from(">i", raw, 40)[0],
+            name=_unpad_ascii(raw[44:94]),
+            open=struct.unpack_from(">i", raw, 94)[0],
+            high=struct.unpack_from(">i", raw, 98)[0],
+            low=struct.unpack_from(">i", raw, 102)[0],
+            last=struct.unpack_from(">i", raw, 106)[0],
+            close=struct.unpack_from(">i", raw, 110)[0],
+            prev_close=struct.unpack_from(">i", raw, 114)[0],
+            life_high=struct.unpack_from(">i", raw, 118)[0],
+            life_low=struct.unpack_from(">i", raw, 122)[0],
+        ),
+    )
+
+
+def encode_global_contracts(message: GlobalContractsMessage) -> bytes:
+    buffer = bytearray(b"\x00" * 162)
+    buffer[:_HEADER_SIZE] = encode_header(message.build_header())
+    details = message.contract_details
+    struct.pack_into(">i", buffer, 40, details.token)
+    buffer[44:60] = _pad_ascii(details.nse_symbol, 16)
+    buffer[60:66] = _pad_ascii(details.instrument_name, 6)
+    struct.pack_into(">h", buffer, 66, details.exp_day)
+    struct.pack_into(">h", buffer, 68, details.exp_month)
+    struct.pack_into(">h", buffer, 70, details.exp_year)
+    buffer[72:74] = _pad_ascii(details.option_type, 2)
+    struct.pack_into(">i", buffer, 74, details.strike_price)
+    struct.pack_into(">i", buffer, 78, details.bid_price)
+    struct.pack_into(">i", buffer, 82, details.ask_price)
+    struct.pack_into(">d", buffer, 86, details.bid_size)
+    struct.pack_into(">d", buffer, 94, details.ask_size)
+    struct.pack_into(">i", buffer, 102, details.open)
+    struct.pack_into(">i", buffer, 106, details.high)
+    struct.pack_into(">i", buffer, 110, details.low)
+    struct.pack_into(">i", buffer, 114, details.last)
+    struct.pack_into(">i", buffer, 118, details.close)
+    struct.pack_into(">i", buffer, 122, details.prev_close)
+    struct.pack_into(">i", buffer, 126, details.limit_high)
+    struct.pack_into(">i", buffer, 130, details.limit_low)
+    struct.pack_into(">d", buffer, 134, details.total_trades)
+    struct.pack_into(">d", buffer, 142, details.open_interest)
+    return bytes(buffer)
+
+
+def decode_global_contracts(
+    raw: bytes, header: MESSAGE_HEADER
+) -> GlobalContractsMessage:
+    if len(raw) < 162:
+        raise ValueError(f"global contracts packet too short: {len(raw)}")
+    return GlobalContractsMessage(
+        header=header,
+        contract_details=ContractDetails(
+            token=struct.unpack_from(">i", raw, 40)[0],
+            nse_symbol=_unpad_ascii(raw[44:60]),
+            instrument_name=_unpad_ascii(raw[60:66]),
+            exp_day=struct.unpack_from(">h", raw, 66)[0],
+            exp_month=struct.unpack_from(">h", raw, 68)[0],
+            exp_year=struct.unpack_from(">h", raw, 70)[0],
+            option_type=_unpad_ascii(raw[72:74]),
+            strike_price=struct.unpack_from(">i", raw, 74)[0],
+            bid_price=struct.unpack_from(">i", raw, 78)[0],
+            ask_price=struct.unpack_from(">i", raw, 82)[0],
+            bid_size=struct.unpack_from(">d", raw, 86)[0],
+            ask_size=struct.unpack_from(">d", raw, 94)[0],
+            open=struct.unpack_from(">i", raw, 102)[0],
+            high=struct.unpack_from(">i", raw, 106)[0],
+            low=struct.unpack_from(">i", raw, 110)[0],
+            last=struct.unpack_from(">i", raw, 114)[0],
+            close=struct.unpack_from(">i", raw, 118)[0],
+            prev_close=struct.unpack_from(">i", raw, 122)[0],
+            limit_high=struct.unpack_from(">i", raw, 126)[0],
+            limit_low=struct.unpack_from(">i", raw, 130)[0],
+            total_trades=struct.unpack_from(">d", raw, 134)[0],
+            open_interest=struct.unpack_from(">d", raw, 142)[0],
+        ),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Chapter 9 broadcast: underlying open interest (7130 / 17130)
+# ---------------------------------------------------------------------------
+
+
+def encode_bcast_underlying_oi(message: BcastUnderlyingOiMessage) -> bytes:
+    buffer = bytearray(b"\x00" * 504)
+    buffer[:_HEADER_SIZE] = encode_bcast_header(message.build_header())
+    buffer[8:10] = _pad_ascii(message.market_type, 2)
+    struct.pack_into(">h", buffer, 12, message.no_of_records)
+    struct.pack_into(">q", buffer, 22, message.timestamp)
+    for index, record in enumerate(message.records[:58]):
+        offset = 40 + index * 8
+        struct.pack_into(">i", buffer, offset, record.token_no)
+        struct.pack_into(">I", buffer, offset + 4, record.current_oi)
+    return bytes(buffer)
+
+
+def decode_bcast_underlying_oi(
+    raw: bytes, header: BCAST_HEADER
+) -> BcastUnderlyingOiMessage:
+    if len(raw) < 504:
+        raise ValueError(f"underlying OI packet too short: {len(raw)}")
+    no_of_records = struct.unpack_from(">h", raw, 12)[0]
+    records: list[OpenInterestRecord] = []
+    for index in range(min(no_of_records, 58)):
+        offset = 40 + index * 8
+        records.append(
+            OpenInterestRecord(
+                token_no=struct.unpack_from(">i", raw, offset)[0],
+                current_oi=struct.unpack_from(">I", raw, offset + 4)[0],
+            )
+        )
+    return BcastUnderlyingOiMessage(
+        header=header,
+        market_type=_unpad_ascii(raw[8:10]),
+        no_of_records=no_of_records,
+        timestamp=struct.unpack_from(">q", raw, 22)[0],
+        records=records,
+    )
+
+
+def encode_bcast_enhncd_underlying_oi(
+    message: BcastEnhncdUnderlyingOiMessage,
+) -> bytes:
+    buffer = bytearray(b"\x00" * 508)
+    buffer[:_HEADER_SIZE] = encode_bcast_header(message.build_header())
+    buffer[8:10] = _pad_ascii(message.market_type, 2)
+    struct.pack_into(">h", buffer, 12, message.no_of_records)
+    struct.pack_into(">q", buffer, 22, message.timestamp)
+    for index, record in enumerate(message.records[:39]):
+        offset = 40 + index * 12
+        struct.pack_into(">i", buffer, offset, record.token_no)
+        struct.pack_into(">q", buffer, offset + 4, record.current_oi)
+    return bytes(buffer)
+
+
+def decode_bcast_enhncd_underlying_oi(
+    raw: bytes, header: BCAST_HEADER
+) -> BcastEnhncdUnderlyingOiMessage:
+    if len(raw) < 508:
+        raise ValueError(f"enhanced underlying OI packet too short: {len(raw)}")
+    no_of_records = struct.unpack_from(">h", raw, 12)[0]
+    records: list[EnhncdOpenInterestRecord] = []
+    for index in range(min(no_of_records, 39)):
+        offset = 40 + index * 12
+        records.append(
+            EnhncdOpenInterestRecord(
+                token_no=struct.unpack_from(">i", raw, offset)[0],
+                current_oi=struct.unpack_from(">q", raw, offset + 4)[0],
+            )
+        )
+    return BcastEnhncdUnderlyingOiMessage(
+        header=header,
+        market_type=_unpad_ascii(raw[8:10]),
+        no_of_records=no_of_records,
+        timestamp=struct.unpack_from(">q", raw, 22)[0],
+        records=records,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Chapter 9 broadcast: limit price protection (7220)
+# ---------------------------------------------------------------------------
+
+
+def encode_bcast_limit_price_protection(
+    message: BcastLimitPriceProtectionRangeMessage,
+) -> bytes:
+    buffer = bytearray(b"\x00" * 344)
+    buffer[:_HEADER_SIZE] = encode_bcast_header(message.build_header())
+    struct.pack_into(">i", buffer, 40, message.msg_count)
+    for index, detail in enumerate(message.details[:25]):
+        offset = 44 + index * 12
+        struct.pack_into(">i", buffer, offset, detail.token_number)
+        struct.pack_into(">i", buffer, offset + 4, detail.high_exec_band)
+        struct.pack_into(">i", buffer, offset + 8, detail.low_exec_band)
+    return bytes(buffer)
+
+
+def decode_bcast_limit_price_protection(
+    raw: bytes, header: BCAST_HEADER
+) -> BcastLimitPriceProtectionRangeMessage:
+    if len(raw) < 344:
+        raise ValueError(f"limit price protection packet too short: {len(raw)}")
+    msg_count = struct.unpack_from(">i", raw, 40)[0]
+    details: list[LimitPriceProtectionRangeDetails] = []
+    for index in range(min(msg_count, 25)):
+        offset = 44 + index * 12
+        details.append(
+            LimitPriceProtectionRangeDetails(
+                token_number=struct.unpack_from(">i", raw, offset)[0],
+                high_exec_band=struct.unpack_from(">i", raw, offset + 4)[0],
+                low_exec_band=struct.unpack_from(">i", raw, offset + 8)[0],
+            )
+        )
+    return BcastLimitPriceProtectionRangeMessage(
+        header=header, msg_count=msg_count, details=details
+    )
+
+
+# ---------------------------------------------------------------------------
+# Chapter 9 broadcast: CAS reference price (7338)
+# ---------------------------------------------------------------------------
+
+
+def encode_bcast_cas_ref_price(message: BcastCasRefPriceMessage) -> bytes:
+    buffer = bytearray(b"\x00" * 422)
+    buffer[:_HEADER_SIZE] = encode_bcast_header(message.build_header())
+    struct.pack_into(">h", buffer, 40, message.number_of_records)
+    for index, record in enumerate(message.records[:10]):
+        offset = 42 + index * 38
+        buffer[offset : offset + 30] = _encode_sec_info(record.sec_info)
+        struct.pack_into(">i", buffer, offset + 30, record.token)
+        struct.pack_into(">i", buffer, offset + 34, record.reference_price)
+    return bytes(buffer)
+
+
+def decode_bcast_cas_ref_price(
+    raw: bytes, header: BCAST_HEADER
+) -> BcastCasRefPriceMessage:
+    if len(raw) < 422:
+        raise ValueError(f"CAS reference price packet too short: {len(raw)}")
+    number_of_records = struct.unpack_from(">h", raw, 40)[0]
+    records: list[TokenAndRefPrice] = []
+    for index in range(min(number_of_records, 10)):
+        offset = 42 + index * 38
+        records.append(
+            TokenAndRefPrice(
+                sec_info=_decode_sec_info(raw, offset),
+                token=struct.unpack_from(">i", raw, offset + 30)[0],
+                reference_price=struct.unpack_from(">i", raw, offset + 34)[0],
+            )
+        )
+    return BcastCasRefPriceMessage(
+        header=header, number_of_records=number_of_records, records=records
+    )
+
+
+# ---------------------------------------------------------------------------
+# Chapter 9 broadcast: security open price (6013)
+# ---------------------------------------------------------------------------
+
+
+def encode_security_open(message: SecurityOpenMessage) -> bytes:
+    buffer = bytearray(b"\x00" * 62)
+    buffer[:_HEADER_SIZE] = encode_header(message.build_header())
+    buffer[40:50] = _pad_ascii(message.symbol, 10)
+    buffer[50:52] = _pad_ascii(message.series, 2)
+    struct.pack_into(">i", buffer, 52, message.token)
+    struct.pack_into(">i", buffer, 56, message.opening_price)
+    struct.pack_into(">H", buffer, 60, message.reserved)
+    return bytes(buffer)
+
+
+def decode_security_open(raw: bytes, header: MESSAGE_HEADER) -> SecurityOpenMessage:
+    if len(raw) < 62:
+        raise ValueError(f"security open packet too short: {len(raw)}")
+    return SecurityOpenMessage(
+        header=header,
+        symbol=_unpad_ascii(raw[40:50]),
+        series=_unpad_ascii(raw[50:52]),
+        token=struct.unpack_from(">i", raw, 52)[0],
+        opening_price=struct.unpack_from(">i", raw, 56)[0],
+        reserved=struct.unpack_from(">H", raw, 60)[0],
+    )
+
+
+# ---------------------------------------------------------------------------
+# Chapter 9 broadcast: index master change (7325 / 7326)
+# ---------------------------------------------------------------------------
+
+
+def encode_bcast_index_master_change(
+    message: BcastIndexMasterChangeMessage,
+) -> bytes:
+    buffer = bytearray(b"\x00" * 450)
+    buffer[:_HEADER_SIZE] = encode_header(message.build_header())
+    struct.pack_into(">h", buffer, 40, message.no_of_records)
+    for index, record in enumerate(message.records[:17]):
+        offset = 42 + index * 24
+        buffer[offset : offset + 15] = _pad_ascii(record.index_name, 15)
+        struct.pack_into(">i", buffer, offset + 15, record.token)
+        struct.pack_into(">i", buffer, offset + 19, record.last_update_date_time)
+        buffer[offset + 23 : offset + 24] = _pad_ascii(record.reserved, 1)
+    return bytes(buffer)
+
+
+def decode_bcast_index_master_change(
+    raw: bytes, header: MESSAGE_HEADER
+) -> BcastIndexMasterChangeMessage:
+    if len(raw) < 450:
+        raise ValueError(f"index master change packet too short: {len(raw)}")
+    no_of_records = struct.unpack_from(">h", raw, 40)[0]
+    records: list[IndexDetailsDownload] = []
+    for index in range(min(no_of_records, 17)):
+        offset = 42 + index * 24
+        records.append(
+            IndexDetailsDownload(
+                index_name=_unpad_ascii(raw[offset : offset + 15]),
+                token=struct.unpack_from(">i", raw, offset + 15)[0],
+                last_update_date_time=struct.unpack_from(
+                    ">i", raw, offset + 19
+                )[0],
+                reserved=_unpad_ascii(raw[offset + 23 : offset + 24]),
+            )
+        )
+    return BcastIndexMasterChangeMessage(
+        header=header, no_of_records=no_of_records, records=records
+    )
+
+
+def encode_bcast_index_map_table(message: BcastIndexMapTableMessage) -> bytes:
+    buffer = bytearray(b"\x00" * 452)
+    buffer[:_HEADER_SIZE] = encode_header(message.build_header())
+    struct.pack_into(">h", buffer, 40, message.no_of_records)
+    for index, record in enumerate(message.records[:10]):
+        offset = 42 + index * 41
+        buffer[offset : offset + 26] = _pad_ascii(record.bcast_name, 26)
+        buffer[offset + 26 : offset + 36] = _pad_ascii(record.changed_name, 10)
+        buffer[offset + 36 : offset + 37] = _pad_ascii(record.delete_flag, 1)
+        struct.pack_into(">i", buffer, offset + 37, record.last_update_date_time)
+    return bytes(buffer)
+
+
+def decode_bcast_index_map_table(
+    raw: bytes, header: MESSAGE_HEADER
+) -> BcastIndexMapTableMessage:
+    if len(raw) < 452:
+        raise ValueError(f"index map table packet too short: {len(raw)}")
+    no_of_records = struct.unpack_from(">h", raw, 40)[0]
+    records: list[BcastIndexMapDetails] = []
+    for index in range(min(no_of_records, 10)):
+        offset = 42 + index * 41
+        records.append(
+            BcastIndexMapDetails(
+                bcast_name=_unpad_ascii(raw[offset : offset + 26]),
+                changed_name=_unpad_ascii(raw[offset + 26 : offset + 36]),
+                delete_flag=_unpad_ascii(raw[offset + 36 : offset + 37]),
+                last_update_date_time=struct.unpack_from(
+                    ">i", raw, offset + 37
+                )[0],
+            )
+        )
+    return BcastIndexMapTableMessage(
+        header=header, no_of_records=no_of_records, records=records
+    )
+
+
+# ---------------------------------------------------------------------------
+# Chapter 9 broadcast: system information out (7206)
+# ---------------------------------------------------------------------------
+
+
+def encode_broadcast_system_info(message: BroadcastSystemInfoMessage) -> bytes:
+    buffer = bytearray(b"\x00" * 106)
+    buffer[:_HEADER_SIZE] = encode_bcast_header(message.build_header())
+    buffer[40:48] = _encode_market_status(message.market_status)
+    buffer[48:56] = _encode_market_status(message.ex_market_status)
+    buffer[56:64] = _encode_market_status(message.pl_market_status)
+    buffer[64:65] = _pad_ascii(message.update_portfolio, 1)
+    struct.pack_into(">i", buffer, 65, message.market_index)
+
+    def put_shorts(offset: int, *values: int) -> None:
+        packed = struct.pack(">" + "h" * len(values), *values)
+        buffer[offset : offset + len(packed)] = packed
+
+    put_shorts(
+        69,
+        message.default_settlement_normal,
+        message.default_settlement_spot,
+        message.default_settlement_auction,
+        message.competitor_period,
+        message.solicitor_period,
+        message.warning_percent,
+        message.volume_freeze_percent,
+        message.snap_quote_time,
+    )
+    struct.pack_into(">i", buffer, 87, message.board_lot_quantity)
+    struct.pack_into(">i", buffer, 91, message.tick_size)
+    put_shorts(95, message.maximum_gtc_days)
+    put_shorts(99, message.disclosed_quantity_percent_allowed)
+    struct.pack_into(">i", buffer, 101, message.risk_free_interest_rate)
+    return bytes(buffer)
+
+
+def decode_broadcast_system_info(
+    raw: bytes, header: BCAST_HEADER
+) -> BroadcastSystemInfoMessage:
+    if len(raw) < 106:
+        raise ValueError(f"broadcast system info packet too short: {len(raw)}")
+
+    def get_shorts(offset: int, count: int) -> list[int]:
+        return list(struct.unpack_from(">" + "h" * count, raw, offset))
+
+    return BroadcastSystemInfoMessage(
+        header=header,
+        market_status=_decode_market_status(raw, 40),
+        ex_market_status=_decode_market_status(raw, 48),
+        pl_market_status=_decode_market_status(raw, 56),
+        update_portfolio=_unpad_ascii(raw[64:65]),
+        market_index=struct.unpack_from(">i", raw, 65)[0],
+        default_settlement_normal=get_shorts(69, 8)[0],
+        default_settlement_spot=get_shorts(69, 8)[1],
+        default_settlement_auction=get_shorts(69, 8)[2],
+        competitor_period=get_shorts(69, 8)[3],
+        solicitor_period=get_shorts(69, 8)[4],
+        warning_percent=get_shorts(69, 8)[5],
+        volume_freeze_percent=get_shorts(69, 8)[6],
+        snap_quote_time=get_shorts(69, 8)[7],
+        board_lot_quantity=struct.unpack_from(">i", raw, 87)[0],
+        tick_size=struct.unpack_from(">i", raw, 91)[0],
+        maximum_gtc_days=get_shorts(95, 1)[0],
+        disclosed_quantity_percent_allowed=get_shorts(99, 1)[0],
+        risk_free_interest_rate=struct.unpack_from(">i", raw, 101)[0],
+    )
+
+
+# ---------------------------------------------------------------------------
 # MS_BCAST_ONLY_MBP (spec Table 79, 470 bytes, transcode 7208)
 # ---------------------------------------------------------------------------
 
@@ -2771,6 +3502,26 @@ def validate_bcast_layout() -> None:
     assert 42 + 17 * 26 == 484
     # 7208: 2 × INTERACTIVE_ONLY_MBP_DATA from 42.
     assert 42 + 2 * 214 == 470
+    # 7201: 4 × ST_MARKET_WATCH_BCAST (114) from 42.
+    assert 42 + 4 * 114 == 498
+    # 17201: 5 × ST_ENHNCD_MARKET_WATCH_BCAST (90) from 42.
+    assert 42 + 5 * 90 == 492
+    # 7207: 6 × MS_INDICES (71) from 42.
+    assert 42 + 6 * 71 == 468
+    # 7203: 20 × INDUSTRY_INDICES (20) from 42.
+    assert 42 + 20 * 20 == 442
+    # 7130: 58 × OPEN_INTEREST (8) from 40.
+    assert 40 + 58 * 8 == 504
+    # 17130: 39 × ENHNCD_OPEN_INTEREST (12) from 40.
+    assert 40 + 39 * 12 == 508
+    # 7220: MsgCount LONG at 40, 25 × DETAILS (12) from 44.
+    assert 44 + 25 * 12 == 344
+    # 7338: NumberOfRecords SHORT at 40, 10 × TOKEN_AND_REF_PRICE (38) from 42.
+    assert 42 + 10 * 38 == 422
+    # 7325: NoOfRecords SHORT at 40, 17 × INDEX_DETAILS (24) from 42.
+    assert 42 + 17 * 24 == 450
+    # 7326: NoOfRecords SHORT at 40, 10 × BCAST_INDEX_MAP_DETAILS (41) from 42.
+    assert 42 + 10 * 41 == 452
 
 
 # ---------------------------------------------------------------------------
@@ -3582,6 +4333,34 @@ class NNFCodec:
             return encode_bcast_ticker(message)
         if isinstance(message, BcastOnlyMbpMessage):
             return encode_bcast_only_mbp(message)
+        if isinstance(message, BcastMarketWatchMessage):
+            return encode_bcast_market_watch(message)
+        if isinstance(message, BcastEnhncdMarketWatchMessage):
+            return encode_bcast_enhncd_market_watch(message)
+        if isinstance(message, SecurityOpenMessage):
+            return encode_security_open(message)
+        if isinstance(message, BcastIndicesMessage):
+            return encode_bcast_indices(message)
+        if isinstance(message, BcastIndustryIndicesMessage):
+            return encode_bcast_industry_indices(message)
+        if isinstance(message, GlobalIndicesMessage):
+            return encode_global_indices(message)
+        if isinstance(message, GlobalContractsMessage):
+            return encode_global_contracts(message)
+        if isinstance(message, BcastUnderlyingOiMessage):
+            return encode_bcast_underlying_oi(message)
+        if isinstance(message, BcastEnhncdUnderlyingOiMessage):
+            return encode_bcast_enhncd_underlying_oi(message)
+        if isinstance(message, BcastLimitPriceProtectionRangeMessage):
+            return encode_bcast_limit_price_protection(message)
+        if isinstance(message, BcastCasRefPriceMessage):
+            return encode_bcast_cas_ref_price(message)
+        if isinstance(message, BcastIndexMasterChangeMessage):
+            return encode_bcast_index_master_change(message)
+        if isinstance(message, BcastIndexMapTableMessage):
+            return encode_bcast_index_map_table(message)
+        if isinstance(message, BroadcastSystemInfoMessage):
+            return encode_broadcast_system_info(message)
         if isinstance(message, SecurityMasterUpdateMessage):
             return encode_security_master_update(message)
         if isinstance(message, SpreadCombinationMasterUpdateMessage):
@@ -3731,6 +4510,16 @@ class NNFCodec:
             return header, _decode_update_ldb_record(raw, header)
         if model is TraderInteractiveMessage:
             return header, decode_trader_interactive(raw, header)
+        if model is GlobalIndicesMessage:
+            return header, decode_global_indices(raw, header)
+        if model is GlobalContractsMessage:
+            return header, decode_global_contracts(raw, header)
+        if model is SecurityOpenMessage:
+            return header, decode_security_open(raw, header)
+        if model is BcastIndexMasterChangeMessage:
+            return header, decode_bcast_index_master_change(raw, header)
+        if model is BcastIndexMapTableMessage:
+            return header, decode_bcast_index_map_table(raw, header)
         if model is BranchOrderValueLimitUpdateMessage:
             return header, decode_branch_order_value_limit_update(raw, header)
         if model is UserOrderValueLimitUpdateMessage:
@@ -3809,6 +4598,24 @@ class NNFCodec:
             return header, decode_bcast_ticker(raw, header)
         if model is BcastOnlyMbpMessage:
             return header, decode_bcast_only_mbp(raw, header)
+        if model is BcastMarketWatchMessage:
+            return header, decode_bcast_market_watch(raw, header)
+        if model is BcastEnhncdMarketWatchMessage:
+            return header, decode_bcast_enhncd_market_watch(raw, header)
+        if model is BcastIndicesMessage:
+            return header, decode_bcast_indices(raw, header)
+        if model is BcastIndustryIndicesMessage:
+            return header, decode_bcast_industry_indices(raw, header)
+        if model is BcastUnderlyingOiMessage:
+            return header, decode_bcast_underlying_oi(raw, header)
+        if model is BcastEnhncdUnderlyingOiMessage:
+            return header, decode_bcast_enhncd_underlying_oi(raw, header)
+        if model is BcastLimitPriceProtectionRangeMessage:
+            return header, decode_bcast_limit_price_protection(raw, header)
+        if model is BcastCasRefPriceMessage:
+            return header, decode_bcast_cas_ref_price(raw, header)
+        if model is BroadcastSystemInfoMessage:
+            return header, decode_broadcast_system_info(raw, header)
         if model is SecurityMasterUpdateMessage:
             return header, decode_security_master_update(raw, header)
         if model is SpreadCombinationMasterUpdateMessage:

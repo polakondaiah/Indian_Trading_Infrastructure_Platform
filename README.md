@@ -231,6 +231,15 @@ and Table 26 field maps):
   adapter's background reader to the same `on_execution` callback the paper
   gateway uses, so the OMS applies fills, records trades and updates
   positions unchanged.
+- **Broadcast market data:** 7200/7208/7202 quote + ticker streaming, 7201/17201
+  market watch round robin, 7207/7203 multiple/industry indices, 7732/7733 global
+  indices/contracts, 7130/17130 underlying OI, 7220 limit price protection range,
+  7338 CAS reference price, 7206 system information, 6013 security open, 7325/7326
+  index master change/map table, 7305/7324/7306/7320/7210 master updates, 6511/6521/
+  6531/6571 market status, 9010/9011 turnover alerts, 6501 general messages, 5294/5295
+  continuation + interactive, 7211/17211 spread MBP, 7309 spread master — all wired
+  into the `market_data/nnf.py` provider for subscribers.
+- **Reset userid:** 5584 request / 5585 response (Ch 13).
 
 The `FakeExchangeServer` keeps deterministic session/order state, assigns
 incrementing NNF order numbers, and validates every modification/cancellation
@@ -241,8 +250,7 @@ split via `fill_chunks`); `fill()` injects a manual fill. The loopback
 exercises the wire protocol and transport integration only.
 
 **Intentionally unsupported (no live NSE compatibility):** real NSE socket
-connectivity/credentials, the exchange encryption and MD5 hashing, the market
-broadcast chapter (BCAST_* packets and compression), the 234-byte
+connectivity/credentials, the exchange encryption and MD5 hashing, the 234-byte
 MS_TRADE_INQ_DATA trade-error structure (2223), real instrument-master token
 sourcing, trimmed structures (20000/20040/20070/20073/20074/20075), and the
 Redis event bus.

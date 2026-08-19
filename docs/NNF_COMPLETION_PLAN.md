@@ -76,28 +76,31 @@ Ground truth: `/tmp/opencode/nnf_protocol.txt` (extracted from
 - [x] Spread bhavcopy `SPD_BC_JRNL_VCT_MSG` (1862): header/stats/trailer, `SPD_STATS_DATA`.
 - [x] Loopback `push_bhavcopy()` streams the full end-of-day sequence to connected clients.
 
-### Chapter 9 — Broadcast (partial)
+### Chapter 9 — Broadcast (implemented)
 
-- [ ] Compression / sequential packing already handled by BcastPackData envelope — verify.
+- [x] Compression / sequential packing handled by BcastPackData envelope (verified).
 - [x] General message broadcast `MS_BCAST_CONT_MESSAGE` (5294).
-- [ ] System status/parameter change broadcast (7206-family).
+- [x] System status/parameter change broadcast `BCAST_SYSTEM_INFORMATION_OUT` (7206, 106 bytes).
 - [x] `MS_SECURITY_UPDATE_INFO` (7305) security master change, 298 bytes.
-- [ ] `MS_BCAST_INDEX_MSTR_CHG` (7325) and `BCAST_INDEX_MAP_TABLE` (7326).
+- [x] `MS_BCAST_INDEX_MSTR_CHG` (7325, 450 bytes) and `BCAST_INDEX_MAP_TABLE` (7326, 452 bytes).
 - [x] `MS_INSTRUMENT_UPDATE_INFO` (7324) instrument master change.
 - [x] `PARTICIPANT_UPDATE_INFO` (7306) participant status change, 84 bytes.
 - [x] `MS_SECURITY_STATUS_UPDATE_INFO` (7320/7210) security status change, 462 bytes.
 - [x] Turnover limit exceeded / broker reactivated (9010/9011).
 - [x] Market status change broadcasts (6511/6521/6531/6541/6571).
-- [ ] Market watch update (7201/17201).
-- [ ] Multiple index broadcast (7203/17203).
-- [ ] Industry index broadcast (7204-family).
-- [ ] Global indices and contracts broadcast.
+- [x] Market watch update `BCAST_MW_ROUND_ROBIN` (7201, 498 bytes) /
+  `BCAST_ENHNCD_MW_ROUND_ROBIN` (17201, 492 bytes).
+- [x] Multiple index broadcast `BCAST_INDICES` (7207, 468 bytes).
+- [x] Industry index broadcast `BCAST_INDUSTRY_INDEX_UPDATE` (7203, 442 bytes).
+- [x] Global indices and contracts broadcast `GI_INDICES_ASSETS` (7732, 138 bytes) /
+  `GI_CONTRACT_ASSETS` (7733, 162 bytes) — MESSAGE_HEADER framed.
 - [x] Spread market-by-price (7211).
 - [x] Spread combination master update broadcast (7309).
-- [ ] Underlying open interest (7130).
-- [ ] Limit price protection ranges (7220).
-- [ ] Reference price broadcast (7338).
-- [ ] Security open message (6013).
+- [x] Underlying open interest `MKT_MVMT_CM_OI_IN` (7130, 504 bytes) /
+  `ENHNCD_MKT_MVMT_CM_OI_IN` (17130, 508 bytes).
+- [x] Limit price protection ranges `BCAST_LIMIT_PRICE_PROTECTION_RANGE` (7220, 344 bytes).
+- [x] Reference price broadcast `BCAST_CAS_REF_PRICE` (7338, 422 bytes).
+- [x] Security open message `SECURITY_OPEN_PRICE` (6013, 62 bytes).
 
 ### Chapter 10 — Encryption/decryption (implemented)
 
@@ -129,7 +132,7 @@ Ground truth: `/tmp/opencode/nnf_protocol.txt` (extracted from
 - [x] User order value limit update (5730/5731).
 - [x] Normal order limit update (5732/5733).
 - [x] Spread order limit update (5771/5772).
-- [ ] Reset userid (5584/5585).
+- [x] Reset userid (5584/5585).
 - [x] Reset password (5740/5741).
 - [x] Cancel-on-logout (COL) status (5744/5745).
 - [x] Trade-modification status (5738/5739) (also covers trade-cancellation status via AlphaChar).
@@ -164,6 +167,13 @@ Ground truth: `/tmp/opencode/nnf_protocol.txt` (extracted from
   broadcast streaming, provider spread cache).
 - **Phase G** — Ch 7/8/10/14/15: freeze, OI/violation, bhavcopy (1833 family), encryption
   pluggable transform, give-up, immediate ack.
+- [x] **Phase H** — Ch 9 broadcast completion + Ch 13 reset userid: market watch 7201/17201,
+  security open 6013, indices 7207/7203, global indices/contracts 7732/7733, underlying OI
+  7130/17130, limit protection 7220, reference price 7338, index master 7325/7326, system
+  info 7206, reset userid 5584/5585. Wired into codec, fixtures, loopback streaming, and
+  `market_data/nnf.py` provider.  *pending commit*. Remaining:
+  order limit update (Ch 4), sequence ordering/reconnect (Ch 11), DR-45 outage verification
+  (Ch 12), member/user kill switch response (Ch 13).
 
 ## Gates (run after every phase)
 

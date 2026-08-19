@@ -21,43 +21,69 @@ from trading_platform.gateways.nnf.protocol.messages import (
     TRIMMED_ORDER_MOD_IN_TR,
     TRIMMED_TRADE_CONFIRMATION_TR,
     BatchOrderCancelMessage,
+    BcastCasRefPriceMessage,
+    BcastEnhncdMarketWatchMessage,
+    BcastEnhncdUnderlyingOiMessage,
+    BcastIndexMapDetails,
+    BcastIndexMapTableMessage,
+    BcastIndexMasterChangeMessage,
+    BcastIndicesMessage,
+    BcastIndustryIndicesMessage,
+    BcastLimitPriceProtectionRangeMessage,
+    BcastMarketWatchMessage,
     BcastMboMbpMessage,
     BcastOnlyMbpMessage,
     BcastTickerMessage,
+    BcastUnderlyingOiMessage,
     BoxSignOffMessage,
     BoxSignOnRequestMessage,
     BoxSignOnResponseMessage,
     BranchLimits,
     BranchOrderValueLimitUpdateMessage,
     BroadcastContMessage,
+    BroadcastSystemInfoMessage,
     BroadcastTurnoverExceededMessage,
     BroadcastVctMessage,
     ColUserStatusChangeRequest,
     ContractDescription,
+    ContractDetails,
     DownloadDataMessage,
+    EnhncdMarketWatchRecord,
     EnhncdMktStatsData,
+    EnhncdMktWiseInfo,
+    EnhncdOpenInterestRecord,
     EnhncdReportMarketStatsMessage,
     ErrorResponseMessage,
     ExchangePortfolioRequestMessage,
     ExchangePortfolioResponseMessage,
     GeneralMessageBroadcastMessage,
     GiveUpApproveConfirmationMessage,
+    GlobalContractsMessage,
+    GlobalIndexDetails,
+    GlobalIndicesMessage,
     GrRequestMessage,
     GrResponseMessage,
     HeartbeatMessage,
+    IndexDetailsDownload,
     IndustryIndexData,
     IndustryIndexReportMessage,
+    IndustryIndices,
     InstrumentMasterUpdateMessage,
     KillSwitchMessage,
+    LimitPriceProtectionRangeDetails,
     MarketStatus,
+    MarketWatchRecord,
     MboInfo,
     MbpInfo,
     MbpInformation,
     MessageDownloadRequest,
     MktIndexReportMessage,
     MktStatsData,
+    MktWiseInfo,
+    MsIndices,
     NormalOrderLimitUpdateMessage,
     OnlyMbpData,
+    OpenInterestRecord,
     OrderCancellationMessage,
     OrderConfirmationMessage,
     OrderEntryMessage,
@@ -77,6 +103,7 @@ from trading_platform.gateways.nnf.protocol.messages import (
     SecureBoxRegistrationRequestMessage,
     SecureBoxRegistrationResponseMessage,
     SecurityMasterUpdateMessage,
+    SecurityOpenMessage,
     SecurityStatusUpdateMessage,
     SignOffMessage,
     SignOnMessage,
@@ -94,6 +121,7 @@ from trading_platform.gateways.nnf.protocol.messages import (
     SystemInfoRequestMessage,
     TickerIndexInfo,
     TokenAndEligibility,
+    TokenAndRefPrice,
     TradeConfirmationMessage,
     TradeInquiryMessage,
     TraderInteractiveMessage,
@@ -1085,6 +1113,287 @@ def build_broadcast_cont() -> BroadcastContMessage:
     )
 
 
+def build_bcast_market_watch() -> BcastMarketWatchMessage:
+    """A synthetic BCAST_MW_ROUND_ROBIN (7201, 498 bytes)."""
+    return BcastMarketWatchMessage(
+        header=BCAST_HEADER(transaction_code=7201, message_length=498, bc_seq_no=13),
+        no_of_records=4,
+        records=[
+            MarketWatchRecord(
+                token=123456 + i,
+                mkt_wise_infos=[
+                    EnhncdMktWiseInfo(
+                        st_indicator=1,
+                        buy_volume=100,
+                        buy_price=12000 + i * 5,
+                        sell_volume=90,
+                        sell_price=12010 + i * 5,
+                        last_trade_price=12005 + i * 5,
+                        last_trade_time=0,
+                    )
+                    for _ in range(3)
+                ],
+                open_interest=10000 + i,
+            )
+            for i in range(4)
+        ],
+    )
+
+
+def build_bcast_enhncd_market_watch() -> BcastEnhncdMarketWatchMessage:
+    """A synthetic BCAST_ENHNCD_MW_ROUND_ROBIN (17201, 492 bytes)."""
+    return BcastEnhncdMarketWatchMessage(
+        header=BCAST_HEADER(transaction_code=17201, message_length=492, bc_seq_no=14),
+        no_of_records=5,
+        records=[
+            EnhncdMarketWatchRecord(
+                token=2885 + i,
+                mkt_wise_infos=[
+                    MktWiseInfo(
+                        st_indicator=1,
+                        buy_volume=200,
+                        buy_price=256000 + i * 10,
+                        sell_volume=150,
+                        sell_price=256100 + i * 10,
+                        last_trade_price=256050 + i * 10,
+                        last_trade_time=0,
+                    )
+                    for _ in range(3)
+                ],
+                open_interest=0,
+            )
+            for i in range(5)
+        ],
+    )
+
+
+def build_bcast_indices() -> BcastIndicesMessage:
+    """A synthetic BCAST_INDICES (7207, 468 bytes)."""
+    return BcastIndicesMessage(
+        header=BCAST_HEADER(transaction_code=7207, message_length=468, bc_seq_no=15),
+        number_of_records=6,
+        records=[
+            MsIndices(
+                index_name=f"NIFTY {i}",
+                index_value=24000 + i,
+                high_index_value=24100 + i,
+                low_index_value=23900 + i,
+                opening_index=23950 + i,
+                closing_index=24000 + i,
+                percent_change=10,
+                yearly_high=26000,
+                yearly_low=18000,
+                no_of_upmoves=120,
+                no_of_downmoves=80,
+                market_capitalisation=1000000000.0,
+                net_change_indicator="U",
+                reserved="",
+            )
+            for i in range(6)
+        ],
+    )
+
+
+def build_bcast_industry_indices() -> BcastIndustryIndicesMessage:
+    """A synthetic BCAST_INDUSTRY_INDEX_UPDATE (7203, 442 bytes)."""
+    return BcastIndustryIndicesMessage(
+        header=BCAST_HEADER(transaction_code=7203, message_length=442, bc_seq_no=16),
+        no_of_recs=20,
+        records=[
+            IndustryIndices(industry_name=f"INDUSTRY {i:02d}", index_value=1000 + i)
+            for i in range(20)
+        ],
+    )
+
+
+def build_global_indices() -> GlobalIndicesMessage:
+    """A synthetic GI_INDICES_ASSETS (7732, 138 bytes, MESSAGE_HEADER)."""
+    return GlobalIndicesMessage(
+        header=MESSAGE_HEADER(transaction_code=7732, message_length=138),
+        index_details=GlobalIndexDetails(
+            token=99,
+            name="DOWJONES",
+            open=39000,
+            high=39500,
+            low=38500,
+            last=39300,
+            close=39250,
+            prev_close=39100,
+            life_high=40000,
+            life_low=28000,
+        ),
+    )
+
+
+def build_global_contracts() -> GlobalContractsMessage:
+    """A synthetic GI_CONTRACT_ASSETS (7733, 162 bytes, MESSAGE_HEADER)."""
+    return GlobalContractsMessage(
+        header=MESSAGE_HEADER(transaction_code=7733, message_length=162),
+        contract_details=ContractDetails(
+            token=5000,
+            nse_symbol="DJIA",
+            instrument_name="IDX",
+            exp_day=0,
+            exp_month=0,
+            exp_year=0,
+            option_type="",
+            strike_price=0,
+            bid_price=39200,
+            ask_price=39300,
+            bid_size=5.0,
+            ask_size=6.0,
+            open=39000,
+            high=39500,
+            low=38500,
+            last=39300,
+            close=39250,
+            prev_close=39100,
+            limit_high=41000,
+            limit_low=37000,
+            total_trades=100000.0,
+            open_interest=50000.0,
+        ),
+    )
+
+
+def build_bcast_underlying_oi() -> BcastUnderlyingOiMessage:
+    """A synthetic MKT_MVMT_CM_OI_IN (7130, 504 bytes)."""
+    return BcastUnderlyingOiMessage(
+        header=BCAST_HEADER(transaction_code=7130, message_length=504, bc_seq_no=17),
+        market_type="C",
+        no_of_records=58,
+        timestamp=20260101,
+        records=[
+            OpenInterestRecord(token_no=100000 + i, current_oi=5000 + i)
+            for i in range(58)
+        ],
+    )
+
+
+def build_bcast_enhncd_underlying_oi() -> BcastEnhncdUnderlyingOiMessage:
+    """A synthetic MKT_MVMT_CM_ENHNCD_OI_IN (17130, 508 bytes)."""
+    return BcastEnhncdUnderlyingOiMessage(
+        header=BCAST_HEADER(
+            transaction_code=17130, message_length=508, bc_seq_no=18
+        ),
+        market_type="C",
+        no_of_records=39,
+        timestamp=20260101,
+        records=[
+            EnhncdOpenInterestRecord(token_no=200000 + i, current_oi=25000 + i)
+            for i in range(39)
+        ],
+    )
+
+
+def build_bcast_limit_price_protection() -> BcastLimitPriceProtectionRangeMessage:
+    """A synthetic BCAST_LIMIT_PRICE_PROTECTION_RANGE (7220, 344 bytes)."""
+    return BcastLimitPriceProtectionRangeMessage(
+        header=BCAST_HEADER(transaction_code=7220, message_length=344, bc_seq_no=19),
+        msg_count=25,
+        details=[
+            LimitPriceProtectionRangeDetails(
+                token_number=300000 + i,
+                high_exec_band=12100 + i,
+                low_exec_band=11900 + i,
+            )
+            for i in range(25)
+        ],
+    )
+
+
+def build_bcast_cas_ref_price() -> BcastCasRefPriceMessage:
+    """A synthetic BCAST_CAS_REF_PRICE (7338, 422 bytes)."""
+    return BcastCasRefPriceMessage(
+        header=BCAST_HEADER(transaction_code=7338, message_length=422, bc_seq_no=20),
+        number_of_records=10,
+        records=[
+            TokenAndRefPrice(
+                sec_info=SecInfo(
+                    instrument_name="OPTIDX",
+                    symbol="NIFTY",
+                    series="FX",
+                    strike_price=12000,
+                    option_type="CE",
+                ),
+                token=400000 + i,
+                reference_price=12000 + i,
+            )
+            for i in range(10)
+        ],
+    )
+
+
+def build_security_open() -> SecurityOpenMessage:
+    """A synthetic SECURITY_OPEN_PRICE (6013, 62 bytes, MESSAGE_HEADER)."""
+    return SecurityOpenMessage(
+        header=MESSAGE_HEADER(transaction_code=6013, message_length=62),
+        symbol="RELIANCE",
+        series="EQ",
+        token=2885,
+        opening_price=2900,
+        reserved=0,
+    )
+
+
+def build_bcast_index_master_change() -> BcastIndexMasterChangeMessage:
+    """A synthetic BCAST_INDEX_MSTR_CHG (7325, 450 bytes, MESSAGE_HEADER)."""
+    return BcastIndexMasterChangeMessage(
+        header=MESSAGE_HEADER(transaction_code=7325, message_length=450),
+        no_of_records=17,
+        records=[
+            IndexDetailsDownload(
+                index_name=f"NIFTY {i:02d}",
+                token=100 + i,
+                last_update_date_time=20260101,
+            )
+            for i in range(17)
+        ],
+    )
+
+
+def build_bcast_index_map_table() -> BcastIndexMapTableMessage:
+    """A synthetic BCAST_INDEX_MAP_TABLE (7326, 452 bytes, MESSAGE_HEADER)."""
+    return BcastIndexMapTableMessage(
+        header=MESSAGE_HEADER(transaction_code=7326, message_length=452),
+        no_of_records=10,
+        records=[
+            BcastIndexMapDetails(
+                bcast_name=f"INDEX {i:02d}",
+                changed_name=f"IDX {i:02d}",
+                delete_flag="N",
+                last_update_date_time=20260101,
+            )
+            for i in range(10)
+        ],
+    )
+
+
+def build_broadcast_system_info() -> BroadcastSystemInfoMessage:
+    """A synthetic BCAST_SYSTEM_INFORMATION_OUT (7206, 106 bytes)."""
+    return BroadcastSystemInfoMessage(
+        header=BCAST_HEADER(transaction_code=7206, message_length=106, bc_seq_no=21),
+        market_status=MarketStatus(),
+        ex_market_status=MarketStatus(),
+        pl_market_status=MarketStatus(),
+        update_portfolio="Y",
+        market_index=1,
+        default_settlement_normal=1,
+        default_settlement_spot=1,
+        default_settlement_auction=1,
+        competitor_period=30,
+        solicitor_period=15,
+        warning_percent=10,
+        volume_freeze_percent=20,
+        snap_quote_time=1,
+        board_lot_quantity=75,
+        tick_size=5,
+        maximum_gtc_days=365,
+        disclosed_quantity_percent_allowed=50,
+        risk_free_interest_rate=7,
+    )
+
+
 def build_branch_order_value_limit_update() -> BranchOrderValueLimitUpdateMessage:
     """A synthetic branch order value limit update (5716/5717, 136 bytes)."""
     return BranchOrderValueLimitUpdateMessage(
@@ -1269,6 +1578,20 @@ NNF_FIXTURES.update(
         "bcast_general_message": encode(build_general_message_broadcast()),
         "trader_interactive": encode(build_trader_interactive()),
         "bcast_cont": encode(build_broadcast_cont()),
+        "bcast_market_watch": encode(build_bcast_market_watch()),
+        "bcast_enhncd_market_watch": encode(build_bcast_enhncd_market_watch()),
+        "bcast_indices": encode(build_bcast_indices()),
+        "bcast_industry_indices": encode(build_bcast_industry_indices()),
+        "global_indices": encode(build_global_indices()),
+        "global_contracts": encode(build_global_contracts()),
+        "bcast_underlying_oi": encode(build_bcast_underlying_oi()),
+        "bcast_enhncd_underlying_oi": encode(build_bcast_enhncd_underlying_oi()),
+        "bcast_limit_price_protection": encode(build_bcast_limit_price_protection()),
+        "bcast_cas_ref_price": encode(build_bcast_cas_ref_price()),
+        "security_open": encode(build_security_open()),
+        "bcast_index_master_change": encode(build_bcast_index_master_change()),
+        "bcast_index_map_table": encode(build_bcast_index_map_table()),
+        "bcast_system_info": encode(build_broadcast_system_info()),
         "branch_order_value_limit_update": encode(
             build_branch_order_value_limit_update()
         ),

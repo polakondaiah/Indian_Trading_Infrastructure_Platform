@@ -70,6 +70,15 @@ from trading_platform.gateways.nnf.protocol.messages import (
     TRIMMED_ORDER_QUICK_CANCEL_IN_TR,
     TRIMMED_TRADE_CONFIRMATION_TR,
     TRIMMED_TRANSCODES,
+    BcastCasRefPriceMessage,
+    BcastEnhncdMarketWatchMessage,
+    BcastIndexMapDetails,
+    BcastIndexMapTableMessage,
+    BcastIndexMasterChangeMessage,
+    BcastIndicesMessage,
+    BcastIndustryIndicesMessage,
+    BcastLimitPriceProtectionRangeMessage,
+    BcastMarketWatchMessage,
     BcastMboMbpMessage,
     BcastOnlyMbpMessage,
     BcastTickerMessage,
@@ -78,6 +87,7 @@ from trading_platform.gateways.nnf.protocol.messages import (
     BoxSignOnResponseMessage,
     BranchOrderValueLimitUpdateMessage,
     BroadcastContMessage,
+    BroadcastSystemInfoMessage,
     BroadcastVctMessage,
     ColUserStatusChangeRequest,
     ColUserStatusChangeResponse,
@@ -85,19 +95,27 @@ from trading_platform.gateways.nnf.protocol.messages import (
     DownloadDataMessage,
     DownloadHeaderMessage,
     DownloadTrailerMessage,
+    EnhncdMarketWatchRecord,
+    EnhncdMktWiseInfo,
     ExchangePortfolioResponseMessage,
     GiveUpApproveConfirmationMessage,
     GrRequestMessage,
     GrResponseMessage,
     HeartbeatMessage,
+    IndexDetailsDownload,
     IndustryIndexData,
     IndustryIndexReportMessage,
+    IndustryIndices,
+    LimitPriceProtectionRangeDetails,
     MarketStatus,
+    MarketWatchRecord,
     MboInfo,
     MbpInfo,
     MbpInformation,
     MktIndexReportMessage,
     MktStatsData,
+    MktWiseInfo,
+    MsIndices,
     NormalOrderLimitUpdateMessage,
     OnlyMbpData,
     OrderCancellationConfirmationMessage,
@@ -119,6 +137,7 @@ from trading_platform.gateways.nnf.protocol.messages import (
     SectorIndexReportMessage,
     SecureBoxRegistrationResponseMessage,
     SecurityMasterUpdateMessage,
+    SecurityOpenMessage,
     SignOffOutMessage,
     SignOnMessage,
     SpdMbpLevel,
@@ -127,6 +146,7 @@ from trading_platform.gateways.nnf.protocol.messages import (
     SpreadMbpMessage,
     SystemInfoDataMessage,
     TickerIndexInfo,
+    TokenAndRefPrice,
     TradeCancellationOutMessage,
     TradeConfirmationMessage,
     TradeErrorResponseMessage,
@@ -232,6 +252,10 @@ class FakeExchangeServer:
     #: frames. When set, every frame on the wire is encrypted and the transport
     #: header carries the authentication tag instead of the MD5 checksum.
     direct_transform: FrameTransform | None = None
+    #: When enabled the exchange pushes the interactive-style Chapter 9 master
+    #: data packets (SECURITY_OPEN_PRICE 6013, BCAST_INDEX_MSTR_CHG 7325 and
+    #: BCAST_INDEX_MAP_TABLE 7326) immediately after a successful sign-on.
+    push_master_data_on_sign_on: bool = False
     _server: asyncio.Server | None = field(default=None, repr=False)
     _orders: dict[int, _OrderState] = field(default_factory=dict, repr=False)
     _writers: dict[int, asyncio.StreamWriter] = field(default_factory=dict, repr=False)
@@ -318,6 +342,9 @@ class FakeExchangeServer:
                     break
                 if transcode == 2300:
                     signed_on = True
+                    if self.push_master_data_on_sign_on:
+                        for master in self._push_signed_on_master_data():
+                            await self._write_packet(writer, master)
         finally:
             with contextlib.suppress(ValueError):
                 self._connected_writers.remove(writer)
@@ -505,7 +532,66 @@ class FakeExchangeServer:
             return self._user_trd_mod_status_change_response(message)
         if transcode == 5427:
             return self._user_addr_unlock_response(message)
+        if transcode == 5584:
+            return self._reset_user_id_response(message)
         return None
+
+    def _push_signed_on_master_data(self) -> list[bytes]:
+        """Return the Chapter 9 MESSAGE_HEADER master-data packets pushed on
+        sign-on.
+
+        SECURITY_OPEN_PRICE (6013), BCAST_INDEX_MSTR_CHG (7325) and
+        BCAST_INDEX_MAP_TABLE (7326) are interactive-style broadcasts framed
+        with a MESSAGE_HEADER rather than a BCAST_HEADER, so they travel on
+        the sign-on session instead of the BcastPackData envelope stream.
+        """
+        packets: list[bytes] = [
+            codec.encode(
+                SecurityOpenMessage(
+                    header=MESSAGE_HEADER(
+                        transaction_code=6013, message_length=62
+                    ),
+                    symbol="NIFTY",
+                    series="FX",
+                    token=2885,
+                    opening_price=12000,
+                )
+            ),
+            codec.encode(
+                BcastIndexMasterChangeMessage(
+                    header=MESSAGE_HEADER(
+                        transaction_code=7325, message_length=450
+                    ),
+                    no_of_records=17,
+                    records=[
+                        IndexDetailsDownload(
+                            index_name=f"NIFTY {i:02d}",
+                            token=100 + i,
+                            last_update_date_time=20260101,
+                        )
+                        for i in range(17)
+                    ],
+                )
+            ),
+            codec.encode(
+                BcastIndexMapTableMessage(
+                    header=MESSAGE_HEADER(
+                        transaction_code=7326, message_length=452
+                    ),
+                    no_of_records=10,
+                    records=[
+                        BcastIndexMapDetails(
+                            bcast_name=f"INDEX {i:02d}",
+                            changed_name=f"IDX {i:02d}",
+                            delete_flag="N",
+                            last_update_date_time=20260101,
+                        )
+                        for i in range(10)
+                    ],
+                )
+            ),
+        ]
+        return packets
 
     # ------------------------------------------------------------- responses
 
@@ -874,6 +960,22 @@ class FakeExchangeServer:
             header=MESSAGE_HEADER(
                 transaction_code=5741,
                 message_length=58,
+                error_code=0,
+            ),
+            user_id=request.user_id,
+        )
+
+    def _reset_user_id_response(self, message: object) -> SignOnMessage:
+        """Echo a reset user id request (5584 -> 5585, MS_SIGNON layout)."""
+        request = (
+            message
+            if isinstance(message, SignOnMessage)
+            else SignOnMessage(header=MESSAGE_HEADER(transaction_code=5584))
+        )
+        return SignOnMessage(
+            header=MESSAGE_HEADER(
+                transaction_code=5585,
+                message_length=278,
                 error_code=0,
             ),
             user_id=request.user_id,
@@ -1866,6 +1968,223 @@ tick_size=config.tick_size_paise,
                                     )
                                 ],
                                 last_traded_price_difference=0,
+                            )
+                        )
+                    ],
+                    net_id=self.net_id,
+                )
+            )
+        if self.instruments:
+            first = self.instruments[0]
+            envelopes.append(
+                pack_broadcast_envelope(
+                    [
+                        codec.encode(
+                            BcastMarketWatchMessage(
+                                header=BCAST_HEADER(
+                                    transaction_code=7201,
+                                    message_length=498,
+                                    bc_seq_no=self._tick,
+                                ),
+                                no_of_records=4,
+                                records=[
+                                    MarketWatchRecord(
+                                        token=first.token,
+                                        mkt_wise_infos=[
+                                            EnhncdMktWiseInfo(
+                                                st_indicator=1,
+                                                buy_volume=100,
+                                                buy_price=first.reference_price,
+                                                sell_volume=90,
+                                                sell_price=first.reference_price
+                                                + first.tick_size_paise,
+                                                last_trade_price=first.reference_price,
+                                                last_trade_time=0,
+                                            )
+                                        ]
+                                        * 3,
+                                        open_interest=0,
+                                    )
+                                ]
+                                * 4,
+                            )
+                        )
+                    ],
+                    net_id=self.net_id,
+                )
+            )
+            envelopes.append(
+                pack_broadcast_envelope(
+                    [
+                        codec.encode(
+                            BcastEnhncdMarketWatchMessage(
+                                header=BCAST_HEADER(
+                                    transaction_code=17201,
+                                    message_length=492,
+                                    bc_seq_no=self._tick,
+                                ),
+                                no_of_records=5,
+                                records=[
+                                    EnhncdMarketWatchRecord(
+                                        token=first.token,
+                                        mkt_wise_infos=[
+                                            MktWiseInfo(
+                                                st_indicator=1,
+                                                buy_volume=200,
+                                                buy_price=first.reference_price,
+                                                sell_volume=150,
+                                                sell_price=first.reference_price
+                                                + first.tick_size_paise,
+                                                last_trade_price=first.reference_price,
+                                                last_trade_time=0,
+                                            )
+                                        ]
+                                        * 3,
+                                        open_interest=0,
+                                    )
+                                ]
+                                * 5,
+                            )
+                        )
+                    ],
+                    net_id=self.net_id,
+                )
+            )
+            envelopes.append(
+                pack_broadcast_envelope(
+                    [
+                        codec.encode(
+                            BcastIndicesMessage(
+                                header=BCAST_HEADER(
+                                    transaction_code=7207,
+                                    message_length=468,
+                                    bc_seq_no=self._tick,
+                                ),
+                                number_of_records=6,
+                                records=[
+                                    MsIndices(
+                                        index_name=f"NIFTY {i}",
+                                        index_value=24000 + i,
+                                        opening_index=23950 + i,
+                                        closing_index=24000 + i,
+                                        net_change_indicator="U",
+                                    )
+                                    for i in range(6)
+                                ],
+                            )
+                        )
+                    ],
+                    net_id=self.net_id,
+                )
+            )
+            envelopes.append(
+                pack_broadcast_envelope(
+                    [
+                        codec.encode(
+                            BcastIndustryIndicesMessage(
+                                header=BCAST_HEADER(
+                                    transaction_code=7203,
+                                    message_length=442,
+                                    bc_seq_no=self._tick,
+                                ),
+                                no_of_recs=20,
+                                records=[
+                                    IndustryIndices(
+                                        industry_name=f"INDUSTRY {i:02d}",
+                                        index_value=1000 + i,
+                                    )
+                                    for i in range(20)
+                                ],
+                            )
+                        )
+                    ],
+                    net_id=self.net_id,
+                )
+            )
+            envelopes.append(
+                pack_broadcast_envelope(
+                    [
+                        codec.encode(
+                            BcastLimitPriceProtectionRangeMessage(
+                                header=BCAST_HEADER(
+                                    transaction_code=7220,
+                                    message_length=344,
+                                    bc_seq_no=self._tick,
+                                ),
+                                msg_count=25,
+                                details=[
+                                    LimitPriceProtectionRangeDetails(
+                                        token_number=first.token,
+                                        high_exec_band=first.reference_price
+                                        + first.tick_size_paise,
+                                        low_exec_band=first.reference_price
+                                        - first.tick_size_paise,
+                                    )
+                                ]
+                                * 25,
+                            )
+                        )
+                    ],
+                    net_id=self.net_id,
+                )
+            )
+            envelopes.append(
+                pack_broadcast_envelope(
+                    [
+                        codec.encode(
+                            BcastCasRefPriceMessage(
+                                header=BCAST_HEADER(
+                                    transaction_code=7338,
+                                    message_length=422,
+                                    bc_seq_no=self._tick,
+                                ),
+                                number_of_records=10,
+                                records=[
+                                    TokenAndRefPrice(
+                                        sec_info=SecInfo(
+                                            instrument_name="OPTIDX",
+                                            symbol=first.symbol,
+                                            series="FX",
+                                        ),
+                                        token=first.token,
+                                        reference_price=first.reference_price,
+                                    )
+                                ]
+                                * 10,
+                            )
+                        )
+                    ],
+                    net_id=self.net_id,
+                )
+            )
+            envelopes.append(
+                pack_broadcast_envelope(
+                    [
+                        codec.encode(
+                            BroadcastSystemInfoMessage(
+                                header=BCAST_HEADER(
+                                    transaction_code=7206,
+                                    message_length=106,
+                                    bc_seq_no=self._tick,
+                                ),
+                                market_status=MarketStatus(),
+                                ex_market_status=MarketStatus(),
+                                pl_market_status=MarketStatus(),
+                                update_portfolio="Y",
+                                market_index=1,
+                                default_settlement_normal=1,
+                                default_settlement_spot=1,
+                                default_settlement_auction=1,
+                                competitor_period=30,
+                                solicitor_period=15,
+                                warning_percent=10,
+                                volume_freeze_percent=20,
+                                snap_quote_time=1,
+                                board_lot_quantity=first.lot_size,
+                                tick_size=first.tick_size_paise,
+                                maximum_gtc_days=365,
+                                disclosed_quantity_percent_allowed=50,
+                                risk_free_interest_rate=7,
                             )
                         )
                     ],

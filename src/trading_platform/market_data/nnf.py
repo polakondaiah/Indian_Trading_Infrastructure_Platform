@@ -40,19 +40,33 @@ from trading_platform.domain.models import (
     Quote,
 )
 from trading_platform.gateways.nnf.protocol.messages import (
+    BcastCasRefPriceMessage,
+    BcastEnhncdMarketWatchMessage,
+    BcastEnhncdUnderlyingOiMessage,
+    BcastIndexMapTableMessage,
+    BcastIndexMasterChangeMessage,
+    BcastIndicesMessage,
+    BcastIndustryIndicesMessage,
+    BcastLimitPriceProtectionRangeMessage,
+    BcastMarketWatchMessage,
     BcastMboMbpMessage,
     BcastOnlyMbpMessage,
     BcastTickerMessage,
+    BcastUnderlyingOiMessage,
     BroadcastContMessage,
+    BroadcastSystemInfoMessage,
     BroadcastTurnoverExceededMessage,
     BroadcastVctMessage,
     GeneralMessageBroadcastMessage,
+    GlobalContractsMessage,
+    GlobalIndicesMessage,
     InstrumentMasterUpdateMessage,
     MbpInfo,
     MbpInformation,
     OnlyMbpData,
     ParticipantMasterUpdateMessage,
     SecurityMasterUpdateMessage,
+    SecurityOpenMessage,
     SecurityStatusUpdateMessage,
     SpreadCombinationMasterUpdateMessage,
     SpreadMbpMessage,
@@ -97,6 +111,27 @@ class NNFBroadcastMarketDataProvider(MarketDataProvider):
         self._spread_mb: dict[int, SpreadMbpMessage] = {}
         #: Latest spread combination master updates keyed by (token1, token2).
         self._spread_master: dict[tuple[int, int], SpreadCombinationMasterUpdateMessage] = {}
+        #: Latest market-watch snapshots keyed by token (7201/17201).
+        self._market_watch: dict[int, object] = {}
+        #: Latest multiple / industry index packets (7207/7203).
+        self._indices: BcastIndicesMessage | None = None
+        self._industry_indices: BcastIndustryIndicesMessage | None = None
+        #: Latest global indices / contracts (7732/7733).
+        self._global_indices: GlobalIndicesMessage | None = None
+        self._global_contracts: GlobalContractsMessage | None = None
+        #: Latest underlying OI packets (7130/17130).
+        self._underlying_oi: BcastUnderlyingOiMessage | None = None
+        self._enhncd_underlying_oi: BcastEnhncdUnderlyingOiMessage | None = None
+        #: Latest limit protection range (7220) and CAS reference prices (7338).
+        self._limit_protection: BcastLimitPriceProtectionRangeMessage | None = None
+        self._ref_prices: dict[int, int] = {}
+        #: Latest security open prices keyed by token (6013).
+        self._open_prices: dict[int, int] = {}
+        #: Latest index master change / map table (7325/7326).
+        self._index_master: BcastIndexMasterChangeMessage | None = None
+        self._index_map_table: BcastIndexMapTableMessage | None = None
+        #: Latest broadcast system information (7206).
+        self._system_info: BroadcastSystemInfoMessage | None = None
         #: All events published since construction (test observability).
         self.events: list[DomainEvent] = []
 
@@ -150,6 +185,47 @@ class NNFBroadcastMarketDataProvider(MarketDataProvider):
             return []
         if isinstance(message, SpreadCombinationMasterUpdateMessage):
             self._spread_master[(message.token1, message.token2)] = message
+            return []
+        if isinstance(message, (BcastMarketWatchMessage, BcastEnhncdMarketWatchMessage)):
+            for watch_record in message.records:
+                self._market_watch[watch_record.token] = watch_record
+            return []
+        if isinstance(message, BcastIndicesMessage):
+            self._indices = message
+            return []
+        if isinstance(message, BcastIndustryIndicesMessage):
+            self._industry_indices = message
+            return []
+        if isinstance(message, GlobalIndicesMessage):
+            self._global_indices = message
+            return []
+        if isinstance(message, GlobalContractsMessage):
+            self._global_contracts = message
+            return []
+        if isinstance(message, BcastUnderlyingOiMessage):
+            self._underlying_oi = message
+            return []
+        if isinstance(message, BcastEnhncdUnderlyingOiMessage):
+            self._enhncd_underlying_oi = message
+            return []
+        if isinstance(message, BcastLimitPriceProtectionRangeMessage):
+            self._limit_protection = message
+            return []
+        if isinstance(message, BcastCasRefPriceMessage):
+            for ref_record in message.records:
+                self._ref_prices[ref_record.token] = ref_record.reference_price
+            return []
+        if isinstance(message, SecurityOpenMessage):
+            self._open_prices[message.token] = message.opening_price
+            return []
+        if isinstance(message, BcastIndexMasterChangeMessage):
+            self._index_master = message
+            return []
+        if isinstance(message, BcastIndexMapTableMessage):
+            self._index_map_table = message
+            return []
+        if isinstance(message, BroadcastSystemInfoMessage):
+            self._system_info = message
             return []
         raise ValueError(f"unsupported broadcast message: {type(message).__name__}")
 
@@ -449,6 +525,45 @@ class NNFBroadcastMarketDataProvider(MarketDataProvider):
         self, token1: int, token2: int
     ) -> SpreadCombinationMasterUpdateMessage | None:
         return self._spread_master.get((token1, token2))
+
+    def get_market_watch(self, token: int) -> object | None:
+        return self._market_watch.get(token)
+
+    def get_indices(self) -> BcastIndicesMessage | None:
+        return self._indices
+
+    def get_industry_indices(self) -> BcastIndustryIndicesMessage | None:
+        return self._industry_indices
+
+    def get_global_indices(self) -> GlobalIndicesMessage | None:
+        return self._global_indices
+
+    def get_global_contracts(self) -> GlobalContractsMessage | None:
+        return self._global_contracts
+
+    def get_underlying_oi(self) -> BcastUnderlyingOiMessage | None:
+        return self._underlying_oi
+
+    def get_enhncd_underlying_oi(self) -> BcastEnhncdUnderlyingOiMessage | None:
+        return self._enhncd_underlying_oi
+
+    def get_limit_protection(self) -> BcastLimitPriceProtectionRangeMessage | None:
+        return self._limit_protection
+
+    def get_ref_price(self, token: int) -> int | None:
+        return self._ref_prices.get(token)
+
+    def get_open_price(self, token: int) -> int | None:
+        return self._open_prices.get(token)
+
+    def get_index_master(self) -> BcastIndexMasterChangeMessage | None:
+        return self._index_master
+
+    def get_index_map_table(self) -> BcastIndexMapTableMessage | None:
+        return self._index_map_table
+
+    def get_system_info(self) -> BroadcastSystemInfoMessage | None:
+        return self._system_info
 
     async def subscribe(
         self, consumer: Callable[[DomainEvent], Awaitable[None]]

@@ -1534,6 +1534,420 @@ class BroadcastContMessage(BroadcastPacket):
 
 
 # ---------------------------------------------------------------------------
+# Chapter 9 broadcast: market watch (7201 / 17201)
+# ---------------------------------------------------------------------------
+
+
+class MktWiseInfo(BaseModel):
+    """ST_MKT_WISE_INFO (spec Table 84, 26 bytes) — one market-watch record."""
+
+    model_config = ConfigDict(validate_assignment=True)
+
+    st_indicator: int = 0
+    buy_volume: int = 0
+    buy_price: int = 0
+    sell_volume: int = 0
+    sell_price: int = 0
+    last_trade_price: int = 0
+    last_trade_time: int = 0
+
+
+class EnhncdMktWiseInfo(BaseModel):
+    """ST_ENHNCD_MKT_WISE_INFO (spec Table 84_A, 34 bytes).
+
+    Like :class:`MktWiseInfo` but buy/sell volumes are LONG LONG.
+    """
+
+    model_config = ConfigDict(validate_assignment=True)
+
+    st_indicator: int = 0
+    buy_volume: int = 0
+    buy_price: int = 0
+    sell_volume: int = 0
+    sell_price: int = 0
+    last_trade_price: int = 0
+    last_trade_time: int = 0
+
+
+class MarketWatchRecord(BaseModel):
+    """ST_MARKET_WATCH_BCAST (spec Table 83, 114 bytes).
+
+    One token's three enhanced market-wise snapshots plus open interest.
+    """
+
+    model_config = ConfigDict(validate_assignment=True)
+
+    token: int = 0
+    mkt_wise_infos: list[EnhncdMktWiseInfo] = Field(default_factory=list)
+    open_interest: int = 0
+
+
+class EnhncdMarketWatchRecord(BaseModel):
+    """ST_ENHNCD_MARKET_WATCH_BCAST (spec Table 83_A, 90 bytes)."""
+
+    model_config = ConfigDict(validate_assignment=True)
+
+    token: int = 0
+    mkt_wise_infos: list[MktWiseInfo] = Field(default_factory=list)
+    open_interest: int = 0
+
+
+class BcastMarketWatchMessage(BroadcastPacket):
+    """Market watch round robin (BCAST_MW_ROUND_ROBIN 7201, 498 bytes).
+
+    Spec Table 82: up to four :class:`MarketWatchRecord` entries.
+    """
+
+    no_of_records: int = 0
+    records: list[MarketWatchRecord] = Field(default_factory=list)
+
+    packet_length: ClassVar[int] = 498
+    transaction_code: ClassVar[int] = 7201
+
+
+class BcastEnhncdMarketWatchMessage(BroadcastPacket):
+    """Enhanced market watch round robin (BCAST_ENHNCD_MW_ROUND_ROBIN 17201,
+    492 bytes).
+
+    Spec Table 82_A: up to five :class:`EnhncdMarketWatchRecord` entries.
+    """
+
+    no_of_records: int = 0
+    records: list[EnhncdMarketWatchRecord] = Field(default_factory=list)
+
+    packet_length: ClassVar[int] = 492
+    transaction_code: ClassVar[int] = 17201
+
+
+# ---------------------------------------------------------------------------
+# Chapter 9 broadcast: multiple / industry index (7207 / 7203)
+# ---------------------------------------------------------------------------
+
+
+class MsIndices(BaseModel):
+    """MS_INDICES (spec Table 87, 71 bytes) — one index snapshot."""
+
+    model_config = ConfigDict(validate_assignment=True)
+
+    index_name: str = ""
+    index_value: int = 0
+    high_index_value: int = 0
+    low_index_value: int = 0
+    opening_index: int = 0
+    closing_index: int = 0
+    percent_change: int = 0
+    yearly_high: int = 0
+    yearly_low: int = 0
+    no_of_upmoves: int = 0
+    no_of_downmoves: int = 0
+    market_capitalisation: float = 0.0
+    net_change_indicator: str = ""
+    reserved: str = ""
+
+
+class BcastIndicesMessage(BroadcastPacket):
+    """Multiple index broadcast (BCAST_INDICES 7207, 468 bytes).
+
+    Spec Table 86: up to six :class:`MsIndices` records.
+    """
+
+    number_of_records: int = 0
+    records: list[MsIndices] = Field(default_factory=list)
+
+    packet_length: ClassVar[int] = 468
+    transaction_code: ClassVar[int] = 7207
+
+
+class IndustryIndices(BaseModel):
+    """INDUSTRY_INDICES (spec Table 89, 20 bytes) — one industry index."""
+
+    model_config = ConfigDict(validate_assignment=True)
+
+    industry_name: str = ""
+    index_value: int = 0
+    reserved: str = ""
+
+
+class BcastIndustryIndicesMessage(BroadcastPacket):
+    """Industry index broadcast (BCAST_INDUSTRY_INDEX_UPDATE 7203, 442 bytes).
+
+    Spec Table 88: up to twenty :class:`IndustryIndices` records.
+    """
+
+    no_of_recs: int = 0
+    records: list[IndustryIndices] = Field(default_factory=list)
+
+    packet_length: ClassVar[int] = 442
+    transaction_code: ClassVar[int] = 7203
+
+
+# ---------------------------------------------------------------------------
+# Chapter 9 broadcast: global indices and contracts (7732 / 7733)
+# ---------------------------------------------------------------------------
+
+
+class GlobalIndexDetails(BaseModel):
+    """INDEX_DETAILS (spec Table 91, 98 bytes) — one global index snapshot."""
+
+    model_config = ConfigDict(validate_assignment=True)
+
+    token: int = 0
+    name: str = ""
+    open: int = 0
+    high: int = 0
+    low: int = 0
+    last: int = 0
+    close: int = 0
+    prev_close: int = 0
+    life_high: int = 0
+    life_low: int = 0
+
+
+class GlobalIndicesMessage(MessagePacket):
+    """Global indices broadcast (GI_INDICES_ASSETS 7732, 138 bytes).
+
+    Spec Table 90.
+    """
+
+    index_details: GlobalIndexDetails = GlobalIndexDetails()
+
+    packet_length: ClassVar[int] = 138
+    transaction_code: ClassVar[int] = 7732
+
+
+class ContractDetails(BaseModel):
+    """CONTRACTS_DETAILS (spec Table 93, 122 bytes) — one global contract."""
+
+    model_config = ConfigDict(validate_assignment=True)
+
+    token: int = 0
+    nse_symbol: str = ""
+    instrument_name: str = ""
+    exp_day: int = 0
+    exp_month: int = 0
+    exp_year: int = 0
+    option_type: str = ""
+    strike_price: int = 0
+    bid_price: int = 0
+    ask_price: int = 0
+    bid_size: float = 0.0
+    ask_size: float = 0.0
+    open: int = 0
+    high: int = 0
+    low: int = 0
+    last: int = 0
+    close: int = 0
+    prev_close: int = 0
+    limit_high: int = 0
+    limit_low: int = 0
+    total_trades: float = 0.0
+    open_interest: float = 0.0
+
+
+class GlobalContractsMessage(MessagePacket):
+    """Global contracts broadcast (GI_CONTRACT_ASSETS 7733, 162 bytes).
+
+    Spec Table 92.
+    """
+
+    contract_details: ContractDetails = ContractDetails()
+
+    packet_length: ClassVar[int] = 162
+    transaction_code: ClassVar[int] = 7733
+
+
+# ---------------------------------------------------------------------------
+# Chapter 9 broadcast: underlying open interest (7130 / 17130)
+# ---------------------------------------------------------------------------
+
+
+class OpenInterestRecord(BaseModel):
+    """OPEN_INTEREST (spec Table 99, 8 bytes) — token + current OI."""
+
+    model_config = ConfigDict(validate_assignment=True)
+
+    token_no: int = 0
+    current_oi: int = 0
+
+
+class EnhncdOpenInterestRecord(BaseModel):
+    """ENHNCD_OPEN_INTEREST (spec Table 99_A, 12 bytes)."""
+
+    model_config = ConfigDict(validate_assignment=True)
+
+    token_no: int = 0
+    current_oi: int = 0
+
+
+class BcastUnderlyingOiMessage(BroadcastPacket):
+    """Underlying open interest (MKT_MVMT_CM_OI_IN 7130, 504 bytes).
+
+    Spec Table 98: up to 58 :class:`OpenInterestRecord` entries.
+    """
+
+    market_type: str = ""
+    no_of_records: int = 0
+    timestamp: int = 0
+    records: list[OpenInterestRecord] = Field(default_factory=list)
+
+    packet_length: ClassVar[int] = 504
+    transaction_code: ClassVar[int] = 7130
+
+
+class BcastEnhncdUnderlyingOiMessage(BroadcastPacket):
+    """Enhanced underlying open interest (ENHNCD_MKT_MVMT_CM_OI_IN 17130,
+    508 bytes).
+
+    Spec Table 98_A: up to 39 :class:`EnhncdOpenInterestRecord` entries.
+    """
+
+    market_type: str = ""
+    no_of_records: int = 0
+    timestamp: int = 0
+    records: list[EnhncdOpenInterestRecord] = Field(default_factory=list)
+
+    packet_length: ClassVar[int] = 508
+    transaction_code: ClassVar[int] = 17130
+
+
+# ---------------------------------------------------------------------------
+# Chapter 9 broadcast: limit price protection (7220)
+# ---------------------------------------------------------------------------
+
+
+class LimitPriceProtectionRangeDetails(BaseModel):
+    """LIMIT_PRICE_PROTECTION_RANGE_DETAILS (spec Table 102, 12 bytes)."""
+
+    model_config = ConfigDict(validate_assignment=True)
+
+    token_number: int = 0
+    high_exec_band: int = 0
+    low_exec_band: int = 0
+
+
+class BcastLimitPriceProtectionRangeMessage(BroadcastPacket):
+    """Limit price protection ranges (BCAST_LIMIT_PRICE_PROTECTION_RANGE 7220,
+    344 bytes).
+
+    Spec Table 100: MsgCount plus up to 25 range details.
+    """
+
+    msg_count: int = 0
+    details: list[LimitPriceProtectionRangeDetails] = Field(default_factory=list)
+
+    packet_length: ClassVar[int] = 344
+    transaction_code: ClassVar[int] = 7220
+
+
+# ---------------------------------------------------------------------------
+# Chapter 9 broadcast: CAS reference price (7338)
+# ---------------------------------------------------------------------------
+
+
+class TokenAndRefPrice(BaseModel):
+    """TOKEN_AND_REF_PRICE (spec Table 103, 38 bytes).
+
+    SEC_INFO descriptor plus the token and the reference price.
+    """
+
+    model_config = ConfigDict(validate_assignment=True)
+
+    sec_info: SecInfo = SecInfo()
+    token: int = 0
+    reference_price: int = 0
+
+
+class BcastCasRefPriceMessage(BroadcastPacket):
+    """CAS reference price broadcast (BCAST_CAS_REF_PRICE 7338, 422 bytes).
+
+    Spec Table 103: up to ten :class:`TokenAndRefPrice` records.
+    """
+
+    number_of_records: int = 0
+    records: list[TokenAndRefPrice] = Field(default_factory=list)
+
+    packet_length: ClassVar[int] = 422
+    transaction_code: ClassVar[int] = 7338
+
+
+# ---------------------------------------------------------------------------
+# Chapter 9 broadcast: security open price (6013)
+# ---------------------------------------------------------------------------
+
+
+class SecurityOpenMessage(MessagePacket):
+    """Security open price (SECURITY_OPEN_PRICE 6013, 62 bytes).
+
+    Spec Table 85: sent when the market opens with the security's open price.
+    """
+
+    symbol: str = ""
+    series: str = ""
+    token: int = 0
+    opening_price: int = 0
+    reserved: int = 0
+
+    packet_length: ClassVar[int] = 62
+    transaction_code: ClassVar[int] = 6013
+
+
+# ---------------------------------------------------------------------------
+# Chapter 9 broadcast: index master change (7325 / 7326)
+# ---------------------------------------------------------------------------
+
+
+class IndexDetailsDownload(BaseModel):
+    """INDEX_DETAILS (spec Table 17, 24 bytes) within MS_DOWNLOAD_INDEX."""
+
+    model_config = ConfigDict(validate_assignment=True)
+
+    index_name: str = ""
+    token: int = 0
+    last_update_date_time: int = 0
+    reserved: str = ""
+
+
+class BcastIndexMasterChangeMessage(MessagePacket):
+    """Change in index master (BCAST_INDEX_MSTR_CHG 7325, 450 bytes).
+
+    Spec Table 16: up to 17 :class:`IndexDetailsDownload` records.
+    """
+
+    no_of_records: int = 0
+    records: list[IndexDetailsDownload] = Field(default_factory=list)
+
+    packet_length: ClassVar[int] = 450
+    transaction_code: ClassVar[int] = 7325
+
+
+class BcastIndexMapDetails(BaseModel):
+    """BCAST_INDEX_MAP_DETAILS (spec Table 19, 41 bytes)."""
+
+    model_config = ConfigDict(validate_assignment=True)
+
+    bcast_name: str = ""
+    changed_name: str = ""
+    delete_flag: str = ""
+    last_update_date_time: int = 0
+
+
+class BcastIndexMapTableMessage(MessagePacket):
+    """Index map table (BCAST_INDEX_MAP_TABLE 7326, 452 bytes).
+
+    Spec Table 18: up to ten :class:`BcastIndexMapDetails` records.
+    """
+
+    no_of_records: int = 0
+    records: list[BcastIndexMapDetails] = Field(default_factory=list)
+
+    packet_length: ClassVar[int] = 452
+    transaction_code: ClassVar[int] = 7326
+
+
+
+
+
+# ---------------------------------------------------------------------------
 # Chapter 3 logon/download: system information (1600/1601)
 # ---------------------------------------------------------------------------
 class MarketStatus(BaseModel):
@@ -1589,6 +2003,43 @@ class SystemInfoDataMessage(MessagePacket):
 
     packet_length: ClassVar[int] = 106
     transaction_code: ClassVar[int] = 1601
+
+
+# ---------------------------------------------------------------------------
+# Chapter 9 broadcast: system information out (7206)
+# ---------------------------------------------------------------------------
+
+
+class BroadcastSystemInfoMessage(BroadcastPacket):
+    """Change in system status/parameters (BCAST_SYSTEM_INFORMATION_OUT 7206,
+    106 bytes).
+
+    Spec Chapter 9 reuses the MS_SYSTEM_INFO_DATA body (Table 9) with a
+    broadcast header; sent whenever global operating parameters or market
+    status changes.
+    """
+
+    market_status: MarketStatus = MarketStatus()
+    ex_market_status: MarketStatus = MarketStatus()
+    pl_market_status: MarketStatus = MarketStatus()
+    update_portfolio: str = ""
+    market_index: int = 0
+    default_settlement_normal: int = 0
+    default_settlement_spot: int = 0
+    default_settlement_auction: int = 0
+    competitor_period: int = 0
+    solicitor_period: int = 0
+    warning_percent: int = 0
+    volume_freeze_percent: int = 0
+    snap_quote_time: int = 0
+    board_lot_quantity: int = 0
+    tick_size: int = 0
+    maximum_gtc_days: int = 0
+    disclosed_quantity_percent_allowed: int = 0
+    risk_free_interest_rate: int = 0
+
+    packet_length: ClassVar[int] = 106
+    transaction_code: ClassVar[int] = 7206
 
 
 # ---------------------------------------------------------------------------
@@ -2101,6 +2552,9 @@ SUPPORTED_TRANSCODES: dict[int, type[BaseModel]] = {
     # Interactive session
     2300: SignOnMessage,
     2301: SignOnMessage,
+    # Chapter 13 CM-BM: reset userid uses the MS_SIGNON layout (278 bytes).
+    5584: SignOnMessage,
+    5585: SignOnMessage,
     2302: ErrorResponseMessage,
     2320: SignOffMessage,
     2321: SignOffOutMessage,
@@ -2169,6 +2623,25 @@ SUPPORTED_TRANSCODES: dict[int, type[BaseModel]] = {
      7200: BcastMboMbpMessage,
      7202: BcastTickerMessage,
      7208: BcastOnlyMbpMessage,
+     # Chapter 9 broadcast: market watch (round robin)
+     7201: BcastMarketWatchMessage,
+     17201: BcastEnhncdMarketWatchMessage,
+     # Chapter 9 broadcast: security open price
+     6013: SecurityOpenMessage,
+     # Chapter 9 broadcast: multiple / industry index
+     7207: BcastIndicesMessage,
+     7203: BcastIndustryIndicesMessage,
+     # Chapter 9 broadcast: global indices and contracts (MESSAGE_HEADER)
+     7732: GlobalIndicesMessage,
+     7733: GlobalContractsMessage,
+     # Chapter 9 broadcast: underlying open interest
+     7130: BcastUnderlyingOiMessage,
+     17130: BcastEnhncdUnderlyingOiMessage,
+     # Chapter 9 broadcast: limit price protection range / CAS reference price
+     7220: BcastLimitPriceProtectionRangeMessage,
+     7338: BcastCasRefPriceMessage,
+     # Chapter 9 broadcast: system information out
+     7206: BroadcastSystemInfoMessage,
      # Chapter 9 broadcast master data / status
      7305: SecurityMasterUpdateMessage,
      7309: SpreadCombinationMasterUpdateMessage,
@@ -2185,9 +2658,12 @@ SUPPORTED_TRANSCODES: dict[int, type[BaseModel]] = {
      6501: GeneralMessageBroadcastMessage,
      5294: BroadcastContMessage,
      5295: TraderInteractiveMessage,
-     # Chapter 9 broadcast: spread market-by-price
+      # Chapter 9 broadcast: spread market-by-price
      7211: SpreadMbpMessage,
      17211: EnhancedSpreadMbpMessage,
+     # Chapter 9 broadcast: index master change / index map table
+     7325: BcastIndexMasterChangeMessage,
+     7326: BcastIndexMapTableMessage,
      # Chapter 11 direct interface login sequence
      2400: GrRequestMessage,
      2401: GrResponseMessage,
@@ -2225,13 +2701,13 @@ SUPPORTED_TRANSCODES: dict[int, type[BaseModel]] = {
      5428: UserAddrUnlockConfirmMessage,
      5483: UserAddrUnlockConfirmMessage,
      5484: UserAddrUnlockConfirmMessage,
-     # Chapter 8 bhavcopy report family
-     1833: ReportHeaderMessage,
-     11833: EnhncdReportMarketStatsMessage,
-     1836: MktIndexReportMessage,
-     1837: IndustryIndexReportMessage,
-     1838: SectorIndexReportMessage,
-     1862: SpdReportHeaderMessage,
+      # Chapter 8 bhavcopy report family
+      1833: ReportHeaderMessage,
+      11833: EnhncdReportMarketStatsMessage,
+      1836: MktIndexReportMessage,
+      1837: IndustryIndexReportMessage,
+      1838: SectorIndexReportMessage,
+      1862: SpdReportHeaderMessage,
 }
 
 
