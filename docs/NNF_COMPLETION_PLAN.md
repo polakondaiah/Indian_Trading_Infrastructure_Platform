@@ -123,11 +123,11 @@ Ground truth: `/tmp/opencode/nnf_protocol.txt` (extracted from
 - [x] Live connection path: GR request/response (2400/2401) over a short TLS or plain
   socket, secure-box registration, AES-256-GCM arming after 23008, box sign-on
   (23000) and user logon; DR-style reconnect re-runs the whole GR + box sequence.
-- [ ] Sequence ordering + retransmission on reconnect.
+- [x] Sequence ordering + retransmission on reconnect.
 
 ### Chapter 12 — Exception handling (partial)
 
-- [ ] Verify `MS_BCAST_CONT_MESSAGE` (5294) doubles as DR-45 outage message.
+- [x] Verify `MS_BCAST_CONT_MESSAGE` (5294) doubles as DR-45 outage message.
 
 ### Chapter 13 — CM-BM functionalities (partial)
 
@@ -140,7 +140,7 @@ Ground truth: `/tmp/opencode/nnf_protocol.txt` (extracted from
 - [x] Cancel-on-logout (COL) status (5744/5745).
 - [x] Trade-modification status (5738/5739) (also covers trade-cancellation status via AlphaChar).
 - [x] Unlock user (5427/5428, 5483/5484).
-- [ ] Member-level and user-level kill switch (request only; response modelled via 2062).
+- [x] Member-level and user-level kill switch (request only; response modelled via 2062).
 
 ### Chapter 14/15 — Give-up / Immediate ack (implemented)
 
@@ -171,18 +171,26 @@ Ground truth: `/tmp/opencode/nnf_protocol.txt` (extracted from
 - **Phase G** — Ch 7/8/10/14/15: freeze, OI/violation, bhavcopy (1833 family), encryption
   pluggable transform, give-up, immediate ack.
 - [x] **Phase H** — Ch 9 broadcast completion + Ch 13 reset userid: market watch 7201/17201,
-  security open 6013, indices 7207/7203, global indices/contracts 7732/7733, underlying OI
-  7130/17130, limit protection 7220, reference price 7338, index master 7325/7326, system
-  info 7206, reset userid 5584/5585. Wired into codec, fixtures, loopback streaming, and
-   `market_data/nnf.py` provider.  *committed*. Remaining:
-   order limit update (Ch 4), sequence ordering/reconnect (Ch 11), DR-45 outage verification
-   (Ch 12), member/user kill switch response (Ch 13).
+   security open 6013, indices 7207/7203, global indices/contracts 7732/7733, underlying OI
+   7130/17130, limit protection 7220, reference price 7338, index master 7325/7326, system
+   info 7206, reset userid 5584/5585. Wired into codec, fixtures, loopback streaming, and
+    `market_data/nnf.py` provider.  *committed*. Remaining:
+    order limit update (Ch 4), sequence ordering/reconnect (Ch 11), DR-45 outage verification
+    (Ch 12), member/user kill switch response (Ch 13). (Completed in Phase J.)
 - [x] **Phase I** — Live NNF direct-interface path (`nnf_live` backend): 136-byte
    new-encryption GR_RESPONSE layout + codec branch, `derive_aes_gcm_transform`, TLS
    option on `TcpTransport`, loopback new-encryption mode with per-connection transform
    arming, `LiveNnfAdapter`/`LiveNnfConfig` (GR handshake, box login, reconnect), app
    wiring (config, services, main) and `.env.example`.  *committed*.
    Remaining: sequence retransmission (Ch 11), DR-45 outage verification (Ch 12).
+- [x] **Phase J** — Ch 11/12/13 completion + DR-45: per-connection transform tracking on the
+   loopback so armed transforms do not leak across reconnects; reconnect journal pull
+   (`retransmit(watermark)`) in both adapters so messages broadcast while the member was
+   down are recovered; DR-45 outage flow (`push_outage` on the loopback, 5294 handled
+   under a MESSAGE_HEADER on the interactive channel, adapter clears outstanding orders
+   on start-of-outage and exposes `outage_active`, provider `is_outage_active()`); order
+   limit update (Ch 4) and member/user kill switch response (Ch 13) verified as already
+   implemented.  Remaining: none.  *(pending commit)*
 
 ## Gates (run after every phase)
 

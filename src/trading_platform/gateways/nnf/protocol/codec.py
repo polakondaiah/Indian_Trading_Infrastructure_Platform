@@ -2811,6 +2811,27 @@ def decode_broadcast_cont(raw: bytes, header: BCAST_HEADER) -> BroadcastContMess
     )
 
 
+def _decode_interactive_broadcast_cont(
+    raw: bytes, header: MESSAGE_HEADER
+) -> BroadcastContMessage:
+    """Decode a 5294 outage message carried under an interactive header.
+
+    On the interactive channel the outage (DR-45) arrives with a MESSAGE_HEADER
+    instead of a BCAST_HEADER; stream/status sit at the same offsets, so reuse
+    the payload decode and adapt the header so the message model validates.
+    """
+    if len(raw) < 244:
+        raise ValueError(f"BCAST_CONT_MSG too short: {len(raw)}")
+    return BroadcastContMessage(
+        header=BCAST_HEADER(
+            transaction_code=5294,
+            message_length=header.message_length,
+        ),
+        stream_number=struct.unpack_from(">h", raw, 40)[0],
+        status=struct.unpack_from(">h", raw, 42)[0],
+    )
+
+
 # ---------------------------------------------------------------------------
 # Chapter 9 broadcast: spread market-by-price (7211/17211, Tables 94-97)
 # ---------------------------------------------------------------------------
@@ -4563,6 +4584,11 @@ class NNFCodec:
             return header, decode_user_addr_unlock_request(raw, header)
         if model is UserAddrUnlockConfirmMessage:
             return header, decode_user_addr_unlock_confirm(raw, header)
+        if model is BroadcastContMessage:
+            # DR-45 outage (5294) also flows on the interactive channel under a
+            # MESSAGE_HEADER; stream/status live at the same offsets as the
+            # broadcast framing, so reuse the broadcast payload decoder.
+            return header, _decode_interactive_broadcast_cont(raw, header)
         if issubclass(model, _HEADER_ONLY_MODELS):
             return header, _decode_header_only(raw, header, model)
         raise ValueError(

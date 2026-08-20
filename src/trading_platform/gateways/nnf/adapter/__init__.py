@@ -34,6 +34,7 @@ from trading_platform.gateways.nnf.loopback import LoopbackTransport
 from trading_platform.gateways.nnf.protocol.codec import decode, encode
 from trading_platform.gateways.nnf.protocol.messages import (
     MESSAGE_HEADER,
+    BroadcastContMessage,
     DownloadDataMessage,
     DownloadHeaderMessage,
     DownloadTrailerMessage,
@@ -122,6 +123,9 @@ class NNFAdapter(ExecutionGateway):
         self._last_activity = time.monotonic()
         #: Next expected direct-interface sequence number (gap detection).
         self._expected_sequence = 1
+        #: True while a DR-45 start-of-outage (5294, status=1) has been
+        #: received and no matching end-of-outage (status=0) has arrived.
+        self._outage_active = False
 
     def set_execution_handler(
         self, handler: Callable[[Execution], Awaitable[object]]
@@ -172,6 +176,11 @@ class NNFAdapter(ExecutionGateway):
         return self._session_active
 
     @property
+    def outage_active(self) -> bool:
+        """True while a DR-45 start-of-outage is outstanding (Ch 12)."""
+        return self._outage_active
+
+    @property
     def last_activity(self) -> float:
         """Monotonic timestamp of the most recent inbound frame."""
         return self._last_activity
@@ -182,10 +191,16 @@ class NNFAdapter(ExecutionGateway):
         Requires a ``transport_factory`` so a fresh socket can be opened.
         Stops the pump and heartbeat, closes the old transport, reconnects,
         re-signs-on and resumes gap-detection from the previously advanced
-        watermark (recovering any messages missed while down).
+        watermark (recovering any messages missed while down). After the
+        re-sign-on it also pulls the journal from the watermark so nothing
+        sent while the member was disconnected is lost (DR-45 / Ch 11).
         """
         if self._transport_factory is None:
             raise RuntimeError("reconnect requires a transport_factory")
+        # Journal point before dropping the old session: everything the
+        # exchange sent strictly after this watermark is replayed on reconnect
+        # (DR-45 / Ch 11), including messages broadcast while we were down.
+        watermark = max(0, self._expected_sequence - 1)
         await self._stop_heartbeat()
         if isinstance(self._transport, _SOCKET_TRANSPORTS):
             await self._stop_pump()
@@ -196,7 +211,13 @@ class NNFAdapter(ExecutionGateway):
         await transport.connect()
         self._transport = transport
         await self.connect()
-
+        if isinstance(self._transport, _SOCKET_TRANSPORTS):
+            # Recover anything missed while disconnected: replay the journal
+            # from the pre-reconnect watermark and dispatch it through the
+            # normal recovered-message path. The DR replay is best-effort; the
+            # next live frame still triggers gap recovery if this pull fails.
+            with contextlib.suppress(Exception):
+                await self.retransmit(watermark)
     async def submit_order(self, request: OrderRequest) -> str:
         if not self._session_active:
             raise RuntimeError("NNF session is not established")
@@ -318,6 +339,16 @@ class NNFAdapter(ExecutionGateway):
                     continue
                 if isinstance(message, TradeConfirmationMessage):
                     await self._dispatch_fill(header, message)
+                elif isinstance(message, BroadcastContMessage):
+                    # DR-45 (spec Ch 12): status=1 is a start-of-outage, status=0
+                    # the end. A start-of-outage clears all outstanding orders at
+                    # the member's end because the exchange cancels them without
+                    # confirmation; the outage flag stays set until the end-of-
+                    # outage message arrives.
+                    self._outage_active = message.status == 1
+                    if self._outage_active:
+                        self._order_numbers.clear()
+                        self._requests.clear()
                 elif header.transaction_code == 23506:
                     continue  # heartbeat echo; nothing to action
                 else:
@@ -387,6 +418,14 @@ class NNFAdapter(ExecutionGateway):
         inner_header, inner_message = decode(payload)
         if isinstance(inner_message, TradeConfirmationMessage):
             await self._dispatch_fill(inner_header, inner_message)
+        elif isinstance(inner_message, BroadcastContMessage):
+            # DR-45 (spec Ch 12): same handling as a live 5294 — a replayed
+            # start-of-outage clears outstanding orders and arms the flag so a
+            # member that reconnects into an outage converges on the same state.
+            self._outage_active = inner_message.status == 1
+            if self._outage_active:
+                self._order_numbers.clear()
+                self._requests.clear()
         elif inner_header.transaction_code == 23506:
             return
         else:

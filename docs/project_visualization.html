@@ -1,0 +1,527 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Indian Trading Infrastructure Platform — Visualization</title>
+<style>
+  :root {
+    --bg: #0d1117; --panel: #161b22; --panel2: #1c2330; --border: #2d3748;
+    --text: #e6edf3; --muted: #8b949e; --accent: #58a6ff; --green: #3fb950;
+    --yellow: #d29922; --red: #f85149; --purple: #bc8cff; --cyan: #39c5cf;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    line-height: 1.55;
+  }
+  header.hero {
+    padding: 34px 28px 20px; border-bottom: 1px solid var(--border);
+    background: linear-gradient(180deg, #0d1117 0%, #101623 100%);
+  }
+  header.hero h1 { margin: 0 0 6px; font-size: 26px; letter-spacing: .3px; }
+  header.hero h1 .accent { color: var(--accent); }
+  header.hero p { margin: 0; color: var(--muted); max-width: 980px; }
+  .chips { margin-top: 14px; display: flex; flex-wrap: wrap; gap: 8px; }
+  .chip {
+    font-size: 12px; padding: 4px 10px; border-radius: 999px;
+    border: 1px solid var(--border); background: var(--panel); color: var(--muted);
+  }
+  .chip b { color: var(--text); font-weight: 600; }
+  main { max-width: 1180px; margin: 0 auto; padding: 24px 28px 80px; }
+  section { margin-bottom: 44px; }
+  h2 {
+    font-size: 19px; margin: 0 0 4px; padding-bottom: 8px;
+    border-bottom: 2px solid var(--border); color: var(--accent);
+  }
+  h2 .n { color: var(--muted); font-weight: 400; margin-right: 8px; }
+  .sub { color: var(--muted); font-size: 14px; margin: 6px 0 18px; }
+  .card {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 12px; padding: 18px 20px; margin-top: 16px;
+  }
+  .card h3 { margin: 0 0 8px; font-size: 15px; color: var(--text); }
+  .card p { margin: 0 0 6px; color: var(--muted); font-size: 13.5px; }
+  .card code {
+    background: var(--panel2); border: 1px solid var(--border); border-radius: 5px;
+    padding: 1px 6px; font-size: 12.5px; color: var(--cyan);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  svg { width: 100%; height: auto; display: block; }
+  .svg-wrap {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 12px; padding: 16px; margin-top: 16px; overflow-x: auto;
+  }
+  .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  @media (max-width: 900px) { .two-col { grid-template-columns: 1fr; } }
+  .legend { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 10px; font-size: 12.5px; color: var(--muted); }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .swatch { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+  table { border-collapse: collapse; width: 100%; font-size: 13.5px; margin-top: 8px; }
+  th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--border); }
+  th { color: var(--muted); font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: .4px; }
+  td code { background: var(--panel2); border-radius: 4px; padding: 1px 5px; font-size: 12px; color: var(--cyan); }
+  .tag { font-size: 11px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); }
+  .tag.done { color: var(--green); border-color: #2ea04355; background: #2ea04314; }
+  .tag.now  { color: var(--yellow); border-color: #d2992255; background: #d2992214; }
+  .tag.next { color: var(--muted); border-color: var(--border); background: transparent; }
+  footer { color: var(--muted); font-size: 12.5px; text-align: center; padding: 24px; border-top: 1px solid var(--border); }
+</style>
+</head>
+<body>
+<header class="hero">
+  <h1>Indian Trading Infrastructure Platform <span class="accent">— Architecture Visualization</span></h1>
+  <p>A modular trading stack: <b>Trading Terminal</b> (FastAPI + React/Vite) · <b>OMS</b> (risk, state machine, immutable events) · <b>Algo Execution Engine</b> (Immediate/TWAP/POV) — with a complete offline <b>NSE NNF v9.49</b> protocol layer running over a real asyncio TCP loopback "fake exchange".</p>
+  <div class="chips">
+    <span class="chip">Python <b>3.12</b> · FastAPI · Pydantic v2</span>
+    <span class="chip">SQLAlchemy 2 · Postgres · Redis</span>
+    <span class="chip">React 18 · TypeScript · Vite</span>
+    <span class="chip"><b>255</b> tests · ruff · mypy</span>
+    <span class="chip">NNF spec <b>v9.49</b> (offline)</span>
+  </div>
+</header>
+
+<main>
+
+<!-- ============================== 1. ARCHITECTURE ============================== -->
+<section>
+  <h2><span class="n">01</span>System Architecture</h2>
+  <p class="sub">One order flows top-to-bottom: UI → API → Execution Engine → OMS (risk + state machine) → Gateway → exchange; fills come back through the event bus to positions and the terminal.</p>
+  <div class="svg-wrap">
+  <svg viewBox="0 0 1080 820" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="System architecture diagram">
+    <defs>
+      <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+        <path d="M 0 0 L 10 5 L 0 10 z" fill="#8b949e"/>
+      </marker>
+      <marker id="arrA" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+        <path d="M 0 0 L 10 5 L 0 10 z" fill="#58a6ff"/>
+      </marker>
+      <marker id="arrG" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+        <path d="M 0 0 L 10 5 L 0 10 z" fill="#3fb950"/>
+      </marker>
+    </defs>
+
+    <!-- Layer 0: Client -->
+    <rect x="60" y="20" width="420" height="86" rx="10" fill="#1c2330" stroke="#58a6ff" stroke-width="1.5"/>
+    <text x="270" y="42" text-anchor="middle" fill="#e6edf3" font-size="15" font-weight="700">Trading Terminal</text>
+    <text x="270" y="62" text-anchor="middle" fill="#8b949e" font-size="12">React 18 + TypeScript + Vite</text>
+    <text x="270" y="80" text-anchor="middle" fill="#8b949e" font-size="12">MarketWatch · OrderEntry · OrderBlotter · Positions · Executions</text>
+
+    <rect x="560" y="20" width="460" height="86" rx="10" fill="#1c2330" stroke="#58a6ff" stroke-width="1.5"/>
+    <text x="790" y="42" text-anchor="middle" fill="#e6edf3" font-size="15" font-weight="700">API Surface (FastAPI)</text>
+    <text x="790" y="62" text-anchor="middle" fill="#8b949e" font-size="12">REST /api/orders · /api/positions · /api/executions · /api/market-data · /health</text>
+    <text x="790" y="80" text-anchor="middle" fill="#8b949e" font-size="12">WebSocket /ws/{orders|positions|executions|market-data}</text>
+
+    <line x1="480" y1="63" x2="560" y2="63" stroke="#58a6ff" stroke-width="2" marker-end="url(#arrA)"/>
+    <text x="520" y="55" text-anchor="middle" fill="#58a6ff" font-size="11">HTTP / WS</text>
+
+    <!-- Layer 1: Execution engine -->
+    <line x1="330" y1="106" x2="330" y2="140" stroke="#8b949e" stroke-width="1.5" marker-end="url(#arr)"/>
+    <rect x="60" y="140" width="960" height="84" rx="10" fill="#161b22" stroke="#bc8cff" stroke-width="1.5"/>
+    <text x="90" y="165" fill="#bc8cff" font-size="13" font-weight="700">Algorithmic Execution Engine</text>
+    <text x="90" y="186" fill="#8b949e" font-size="12">Parent order → child orders (slices)</text>
+    <rect x="560" y="152" width="130" height="34" rx="6" fill="#1c2330" stroke="#bc8cff"/>
+    <text x="625" y="174" text-anchor="middle" fill="#e6edf3" font-size="12">Immediate</text>
+    <rect x="700" y="152" width="110" height="34" rx="6" fill="#1c2330" stroke="#bc8cff"/>
+    <text x="755" y="174" text-anchor="middle" fill="#e6edf3" font-size="12">TWAP</text>
+    <rect x="820" y="152" width="110" height="34" rx="6" fill="#1c2330" stroke="#bc8cff"/>
+    <text x="875" y="174" text-anchor="middle" fill="#e6edf3" font-size="12">POV</text>
+    <text x="960" y="180" fill="#8b949e" font-size="11">…VWAP, Iceberg (planned)</text>
+
+    <!-- Layer 2: OMS -->
+    <line x1="330" y1="224" x2="330" y2="258" stroke="#8b949e" stroke-width="1.5" marker-end="url(#arr)"/>
+    <rect x="60" y="258" width="620" height="120" rx="10" fill="#161b22" stroke="#d29922" stroke-width="1.5"/>
+    <text x="90" y="283" fill="#d29922" font-size="13" font-weight="700">Order Management System — single source of truth</text>
+    <rect x="90" y="296" width="250" height="56" rx="6" fill="#1c2330" stroke="#d29922"/>
+    <text x="215" y="318" text-anchor="middle" fill="#e6edf3" font-size="12" font-weight="600">Risk Engine</text>
+    <text x="215" y="336" text-anchor="middle" fill="#8b949e" font-size="11">pre-trade checks · limits · kill switch</text>
+    <rect x="370" y="296" width="280" height="56" rx="6" fill="#1c2330" stroke="#d29922"/>
+    <text x="510" y="318" text-anchor="middle" fill="#e6edf3" font-size="12" font-weight="600">Order State Machine</text>
+    <text x="510" y="336" text-anchor="middle" fill="#8b949e" font-size="11">explicit transitions · InvalidTransitionError</text>
+
+    <!-- Event bus rail -->
+    <rect x="720" y="258" width="300" height="120" rx="10" fill="#161b22" stroke="#39c5cf" stroke-width="1.5"/>
+    <text x="870" y="283" text-anchor="middle" fill="#39c5cf" font-size="13" font-weight="700">Event Bus</text>
+    <text x="870" y="303" text-anchor="middle" fill="#8b949e" font-size="11">in-memory or Redis-backed</text>
+    <text x="870" y="321" text-anchor="middle" fill="#8b949e" font-size="11">OrderEvent · TradeEvent · PositionEvent</text>
+    <text x="870" y="339" text-anchor="middle" fill="#8b949e" font-size="11">immutable order_events trail (audit/replay)</text>
+    <text x="870" y="357" text-anchor="middle" fill="#8b949e" font-size="11">fan-out → WS terminal + store</text>
+    <line x1="680" y1="318" x2="720" y2="318" stroke="#39c5cf" stroke-width="1.5" marker-end="url(#arrA)"/>
+
+    <!-- Layer 3: Gateway -->
+    <line x1="330" y1="378" x2="330" y2="412" stroke="#8b949e" stroke-width="1.5" marker-end="url(#arr)"/>
+    <rect x="60" y="412" width="620" height="92" rx="10" fill="#161b22" stroke="#3fb950" stroke-width="1.5"/>
+    <text x="90" y="437" fill="#3fb950" font-size="13" font-weight="700">Execution Gateway (exchange-neutral abstraction)</text>
+    <rect x="90" y="448" width="180" height="40" rx="6" fill="#1c2330" stroke="#3fb950"/>
+    <text x="180" y="472" text-anchor="middle" fill="#e6edf3" font-size="12">paper (default)</text>
+    <rect x="290" y="448" width="180" height="40" rx="6" fill="#1c2330" stroke="#3fb950"/>
+    <text x="380" y="472" text-anchor="middle" fill="#e6edf3" font-size="12">nnf_loopback</text>
+    <rect x="490" y="448" width="160" height="40" rx="6" fill="#1c2330" stroke="#3fb950" stroke-dasharray="4 3"/>
+    <text x="570" y="466" text-anchor="middle" fill="#8b949e" font-size="11">nnf_router</text>
+    <text x="570" y="480" text-anchor="middle" fill="#8b949e" font-size="10">multi-gateway (WIP)</text>
+
+    <!-- Fake exchange -->
+    <line x1="680" y1="458" x2="780" y2="458" stroke="#3fb950" stroke-width="2" marker-end="url(#arrG)"/>
+    <rect x="780" y="412" width="240" height="92" rx="10" fill="#1c2330" stroke="#3fb950" stroke-width="1.5" stroke-dasharray="6 4"/>
+    <text x="900" y="437" text-anchor="middle" fill="#3fb950" font-size="13" font-weight="700">NNF Loopback</text>
+    <text x="900" y="457" text-anchor="middle" fill="#8b949e" font-size="11">FakeExchangeServer</text>
+    <text x="900" y="473" text-anchor="middle" fill="#8b949e" font-size="11">real asyncio TCP · ephemeral port</text>
+    <text x="900" y="489" text-anchor="middle" fill="#8b949e" font-size="11">2300/2301 sign-on · auto-fill 2222</text>
+
+    <!-- Layer 4: positions + market data -->
+    <line x1="330" y1="504" x2="330" y2="560" stroke="#8b949e" stroke-width="1.5" marker-end="url(#arr)"/>
+    <rect x="60" y="560" width="460" height="84" rx="10" fill="#161b22" stroke="#f85149" stroke-width="1.5"/>
+    <text x="90" y="585" fill="#f85149" font-size="13" font-weight="700">Position Engine</text>
+    <text x="90" y="606" fill="#8b949e" font-size="12">average-cost position accounting · mark-to-market · P&amp;L</text>
+    <text x="90" y="624" fill="#8b949e" font-size="12">trades from gateway → position updated → WS event</text>
+
+    <rect x="560" y="560" width="460" height="84" rx="10" fill="#161b22" stroke="#39c5cf" stroke-width="1.5"/>
+    <text x="590" y="585" fill="#39c5cf" font-size="13" font-weight="700">Market Data Provider</text>
+    <text x="590" y="606" fill="#8b949e" font-size="12">deterministic simulated feed (seeded)</text>
+    <text x="590" y="624" fill="#8b949e" font-size="12">bid/ask quotes drive paper fills; NNF broadcast wiring</text>
+    <line x1="520" y1="602" x2="560" y2="602" stroke="#8b949e" stroke-width="1.5" marker-end="url(#arr)"/>
+    <text x="540" y="594" text-anchor="middle" fill="#8b949e" font-size="11">last price</text>
+
+    <!-- Persistence -->
+    <line x1="870" y1="378" x2="870" y2="560" stroke="#8b949e" stroke-width="1.5" stroke-dasharray="4 4" marker-end="url(#arr)"/>
+    <text x="890" y="470" fill="#8b949e" font-size="11">persist (Postgres / in-memory)</text>
+
+    <text x="90" y="700" fill="#8b949e" font-size="12">Design rules: OMS is the only path to a gateway · domain is exchange-neutral (gateways translate to/from external encodings) · deterministic seeds for reproducible tests &amp; demos.</text>
+  </svg>
+  </div>
+</section>
+
+<!-- ============================== 2. STATE MACHINE ============================== -->
+<section>
+  <h2><span class="n">02</span>Order Lifecycle — State Machine</h2>
+  <p class="sub">Explicit transition table; every move records a Transition + emits an OrderEvent. Invalid transitions raise <code>InvalidTransitionError</code>.</p>
+  <div class="svg-wrap">
+  <svg viewBox="0 0 1080 460" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Order state machine diagram">
+    <defs>
+      <marker id="arrS" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+        <path d="M 0 0 L 10 5 L 0 10 z" fill="#8b949e"/>
+      </marker>
+    </defs>
+    <g font-size="11" fill="#8b949e">
+      <!-- start -> NEW -->
+      <ellipse cx="70" cy="80" rx="26" ry="18" fill="none" stroke="#8b949e"/>
+      <text x="70" y="85" text-anchor="middle" fill="#8b949e">start</text>
+      <line x1="96" y1="80" x2="140" y2="80" stroke="#8b949e" marker-end="url(#arrS)"/>
+
+      <!-- NEW -->
+      <rect x="140" y="52" width="120" height="56" rx="10" fill="#1c2330" stroke="#58a6ff"/>
+      <text x="200" y="74" text-anchor="middle" fill="#e6edf3" font-size="13" font-weight="700">NEW</text>
+      <text x="200" y="94" text-anchor="middle" fill="#8b949e" font-size="10">client creates</text>
+      <line x1="260" y1="70" x2="330" y2="70" stroke="#8b949e" marker-end="url(#arrS)"/>
+      <text x="295" y="62" text-anchor="middle">start_validation</text>
+
+      <!-- VALIDATING -->
+      <rect x="330" y="52" width="140" height="56" rx="10" fill="#1c2330" stroke="#58a6ff"/>
+      <text x="400" y="74" text-anchor="middle" fill="#e6edf3" font-size="13" font-weight="700">VALIDATING</text>
+      <text x="400" y="94" text-anchor="middle" fill="#8b949e" font-size="10">risk checks</text>
+      <line x1="470" y1="70" x2="540" y2="70" stroke="#8b949e" marker-end="url(#arrS)"/>
+      <text x="505" y="62" text-anchor="middle">validate</text>
+
+      <!-- VALIDATED -->
+      <rect x="540" y="52" width="140" height="56" rx="10" fill="#1c2330" stroke="#58a6ff"/>
+      <text x="610" y="74" text-anchor="middle" fill="#e6edf3" font-size="13" font-weight="700">VALIDATED</text>
+      <text x="610" y="94" text-anchor="middle" fill="#8b949e" font-size="10">ready to send</text>
+      <line x1="680" y1="70" x2="750" y2="70" stroke="#8b949e" marker-end="url(#arrS)"/>
+      <text x="715" y="62" text-anchor="middle">send</text>
+
+      <!-- PENDING_SEND -->
+      <rect x="750" y="52" width="140" height="56" rx="10" fill="#1c2330" stroke="#58a6ff"/>
+      <text x="820" y="74" text-anchor="middle" fill="#e6edf3" font-size="13" font-weight="700">PENDING_SEND</text>
+      <text x="820" y="94" text-anchor="middle" fill="#8b949e" font-size="10">queued</text>
+      <line x1="890" y1="70" x2="950" y2="70" stroke="#8b949e" marker-end="url(#arrS)"/>
+      <text x="920" y="62" text-anchor="middle">send</text>
+
+      <!-- SENT -->
+      <rect x="950" y="52" width="110" height="56" rx="10" fill="#1c2330" stroke="#58a6ff"/>
+      <text x="1005" y="74" text-anchor="middle" fill="#e6edf3" font-size="13" font-weight="700">SENT</text>
+      <text x="1005" y="94" text-anchor="middle" fill="#8b949e" font-size="10">on wire</text>
+
+      <!-- ACKNOWLEDGED -->
+      <rect x="620" y="220" width="150" height="56" rx="10" fill="#1c2330" stroke="#3fb950"/>
+      <text x="695" y="242" text-anchor="middle" fill="#e6edf3" font-size="13" font-weight="700">ACKNOWLEDGED</text>
+      <text x="695" y="262" text-anchor="middle" fill="#8b949e" font-size="10">exchange accepted</text>
+
+      <!-- PARTIALLY FILLED -->
+      <rect x="400" y="220" width="170" height="56" rx="10" fill="#1c2330" stroke="#3fb950"/>
+      <text x="485" y="242" text-anchor="middle" fill="#e6edf3" font-size="13" font-weight="700">PARTIALLY_FILLED</text>
+      <text x="485" y="262" text-anchor="middle" fill="#8b949e" font-size="10">some quantity filled</text>
+
+      <!-- FILLED -->
+      <rect x="180" y="220" width="150" height="56" rx="10" fill="#1c2330" stroke="#3fb950"/>
+      <text x="255" y="242" text-anchor="middle" fill="#3fb950" font-size="13" font-weight="700">FILLED</text>
+      <text x="255" y="262" text-anchor="middle" fill="#8b949e" font-size="10">trade + execution recorded</text>
+
+      <!-- REJECTED -->
+      <rect x="180" y="360" width="150" height="56" rx="10" fill="#1c2330" stroke="#f85149"/>
+      <text x="255" y="382" text-anchor="middle" fill="#f85149" font-size="13" font-weight="700">REJECTED</text>
+      <text x="255" y="402" text-anchor="middle" fill="#8b949e" font-size="10">risk / exchange reject</text>
+
+      <!-- CANCELLED -->
+      <rect x="900" y="360" width="150" height="56" rx="10" fill="#1c2330" stroke="#d29922"/>
+      <text x="975" y="382" text-anchor="middle" fill="#d29922" font-size="13" font-weight="700">CANCELLED</text>
+      <text x="975" y="402" text-anchor="middle" fill="#8b949e" font-size="10">cancel confirmed</text>
+
+      <!-- PENDING_CANCEL -->
+      <rect x="900" y="220" width="150" height="56" rx="10" fill="#1c2330" stroke="#d29922"/>
+      <text x="975" y="242" text-anchor="middle" fill="#e6edf3" font-size="13" font-weight="700">PENDING_CANCEL</text>
+      <text x="975" y="262" text-anchor="middle" fill="#8b949e" font-size="10">cancel sent</text>
+
+      <!-- edges -->
+      <path d="M 1005 108 L 1005 150 L 800 150 L 800 218" fill="none" stroke="#8b949e" marker-end="url(#arrS)"/>
+      <text x="905" y="142" text-anchor="middle">acknowledge</text>
+
+      <path d="M 695 276 L 695 300" fill="none" stroke="#8b949e" marker-end="url(#arrS)"/>
+      <path d="M 695 300 C 600 300 560 290 560 276 L 560 276 L 570 276" fill="none" stroke="#8b949e" marker-end="url(#arrS)"/>
+      <text x="655" y="300" text-anchor="middle" font-size="10">fill</text>
+      <text x="565" y="300" text-anchor="middle" font-size="10">fill</text>
+
+      <path d="M 485 276 L 485 300 C 485 330 400 330 330 276" fill="none" stroke="#8b949e" marker-end="url(#arrS)"/>
+      <text x="410" y="330" text-anchor="middle" font-size="10">fill → FILLED</text>
+
+      <path d="M 255 276 L 255 358" fill="none" stroke="#f85149" marker-end="url(#arrS)"/>
+      <path d="M 400 108 L 400 140 L 330 140 L 330 358" fill="none" stroke="#f85149" marker-end="url(#arrS)"/>
+      <text x="310" y="135" text-anchor="middle" fill="#f85149" font-size="10">reject</text>
+      <text x="420" y="130" text-anchor="middle" fill="#f85149" font-size="10">reject</text>
+      <path d="M 610 108 L 610 130 L 590 130" fill="none" stroke="#f85149" marker-end="url(#arrS)"/>
+      <text x="600" y="124" text-anchor="middle" fill="#f85149" font-size="10">reject</text>
+      <path d="M 820 108 L 820 130 L 180 130 L 180 358" fill="none" stroke="#f85149" marker-end="url(#arrS)"/>
+      <text x="500" y="124" text-anchor="middle" fill="#f85149" font-size="10">reject</text>
+      <path d="M 1005 108 L 1005 125 L 180 125 L 180 358" fill="none" stroke="#f85149" marker-end="url(#arrS)"/>
+
+      <path d="M 695 220 L 695 130 L 975 130 L 975 218" fill="none" stroke="#d29922" marker-end="url(#arrS)"/>
+      <text x="840" y="150" text-anchor="middle" fill="#d29922" font-size="10">cancel_request</text>
+      <path d="M 975 276 L 975 358" fill="none" stroke="#d29922" marker-end="url(#arrS)"/>
+      <text x="1000" y="320" text-anchor="middle" fill="#d29922" font-size="10">cancel_confirm</text>
+      <path d="M 900 240 C 850 240 850 200 820 200 L 820 110" fill="none" stroke="#d29922" marker-end="url(#arrS)"/>
+      <text x="850" y="196" text-anchor="middle" fill="#d29922" font-size="10">cancel_reject → back</text>
+
+      <text x="540" y="440" fill="#8b949e" font-size="12">Also: expire (ACKNOWLEDGED/PARTIALLY_FILLED → EXPIRED). Every transition emits an OrderEvent appended to order_events.</text>
+    </g>
+  </svg>
+  </div>
+</section>
+
+<!-- ============================== 3. NNF SEQUENCE ============================== -->
+<section>
+  <h2><span class="n">03</span>NNF Loopback Order Flow (flagship path)</h2>
+  <p class="sub">Run the whole app over the offline NNF stack with <code>TRADING_GATEWAY_BACKEND=nnf_loopback</code>. The lifespan starts a FakeExchangeServer, connects a real asyncio TCP transport, signs on (2300/2301), and auto-fills each order with an unsolicited 2222 trade confirmation.</p>
+  <div class="svg-wrap">
+  <svg viewBox="0 0 1080 620" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="NNF loopback order flow sequence diagram">
+    <defs>
+      <marker id="arrN" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+        <path d="M 0 0 L 10 5 L 0 10 z" fill="#3fb950"/>
+      </marker>
+    </defs>
+    <!-- lifelines -->
+    <g font-size="12" text-anchor="middle">
+      <rect x="30"  y="30" width="150" height="34" rx="8" fill="#1c2330" stroke="#58a6ff"/><text x="105" y="51" fill="#e6edf3">Client / Terminal</text>
+      <rect x="240" y="30" width="150" height="34" rx="8" fill="#1c2330" stroke="#58a6ff"/><text x="315" y="51" fill="#e6edf3">FastAPI /api</text>
+      <rect x="450" y="30" width="150" height="34" rx="8" fill="#1c2330" stroke="#d29922"/><text x="525" y="51" fill="#e6edf3">OMS + Risk</text>
+      <rect x="660" y="30" width="150" height="34" rx="8" fill="#1c2330" stroke="#bc8cff"/><text x="735" y="51" fill="#e6edf3">NNFAdapter</text>
+      <rect x="870" y="30" width="170" height="34" rx="8" fill="#1c2330" stroke="#3fb950"/><text x="955" y="51" fill="#e6edf3">FakeExchangeServer</text>
+      <line x1="105" y1="64" x2="105" y2="580" stroke="#2d3748" stroke-dasharray="4 4"/>
+      <line x1="315" y1="64" x2="315" y2="580" stroke="#2d3748" stroke-dasharray="4 4"/>
+      <line x1="525" y1="64" x2="525" y2="580" stroke="#2d3748" stroke-dasharray="4 4"/>
+      <line x1="735" y1="64" x2="735" y2="580" stroke="#2d3748" stroke-dasharray="4 4"/>
+      <line x1="955" y1="64" x2="955" y2="580" stroke="#2d3748" stroke-dasharray="4 4"/>
+    </g>
+    <g font-size="11.5">
+      <!-- 1 -->
+      <path d="M 105 90 C 200 90 220 102 315 102" fill="none" stroke="#58a6ff" stroke-width="1.5" marker-end="url(#arrN)"/>
+      <text x="190" y="84" fill="#58a6ff" text-anchor="middle">POST /api/orders</text>
+      <!-- 2 -->
+      <path d="M 315 122 C 400 122 425 134 525 134" fill="none" stroke="#d29922" stroke-width="1.5" marker-end="url(#arrN)"/>
+      <text x="420" y="116" fill="#d29922" text-anchor="middle">place order</text>
+      <!-- 3 risk -->
+      <rect x="430" y="146" width="190" height="30" rx="6" fill="#1c2330" stroke="#d29922" stroke-dasharray="4 3"/>
+      <text x="525" y="165" text-anchor="middle" fill="#8b949e">validate · state: NEW→VALIDATED→SENT</text>
+      <!-- 4 -->
+      <path d="M 525 190 C 600 190 625 202 735 202" fill="none" stroke="#bc8cff" stroke-width="1.5" marker-end="url(#arrN)"/>
+      <text x="630" y="184" fill="#bc8cff" text-anchor="middle">send_order (child)</text>
+      <!-- 5 -->
+      <path d="M 735 222 C 810 222 835 234 955 234" fill="none" stroke="#3fb950" stroke-width="1.5" marker-end="url(#arrN)"/>
+      <text x="845" y="216" fill="#3fb950" text-anchor="middle">2000 MS_OE_REQUEST (316 B)</text>
+      <text x="845" y="252" fill="#8b949e" text-anchor="middle" font-size="10.5">framing + checksum · TCP write (length-based, partial-read safe)</text>
+      <!-- 6 -->
+      <rect x="880" y="262" width="150" height="30" rx="6" fill="#1c2330" stroke="#3fb950" stroke-dasharray="4 3"/>
+      <text x="955" y="281" text-anchor="middle" fill="#8b949e">assign NNF-0000000001</text>
+      <!-- 7 -->
+      <path d="M 955 306 C 870 306 850 318 735 318" fill="none" stroke="#3fb950" stroke-width="1.5" marker-end="url(#arrN)"/>
+      <text x="845" y="300" fill="#3fb950" text-anchor="middle">2073 ORDER_CONFIRMATION</text>
+      <!-- 8 -->
+      <rect x="655" y="330" width="160" height="30" rx="6" fill="#1c2330" stroke="#bc8cff" stroke-dasharray="4 3"/>
+      <text x="735" y="349" text-anchor="middle" fill="#8b949e">adapter background reader</text>
+      <!-- 9 auto-fill -->
+      <path d="M 955 374 C 870 374 850 386 735 386" fill="none" stroke="#3fb950" stroke-width="1.5" marker-end="url(#arrN)"/>
+      <text x="845" y="368" fill="#3fb950" text-anchor="middle">2222 TRADE_CONFIRMATION (296 B, unsolicited)</text>
+      <!-- 10 -->
+      <path d="M 735 406 C 660 406 640 418 525 418" fill="none" stroke="#bc8cff" stroke-width="1.5" marker-end="url(#arrN)"/>
+      <text x="630" y="400" fill="#bc8cff" text-anchor="middle">on_execution → OMS FILLED</text>
+      <!-- 11 -->
+      <rect x="430" y="430" width="190" height="30" rx="6" fill="#1c2330" stroke="#d29922" stroke-dasharray="4 3"/>
+      <text x="525" y="449" text-anchor="middle" fill="#8b949e">trade + execution persisted (order_events)</text>
+      <!-- 12 -->
+      <path d="M 525 474 C 440 474 420 486 315 486" fill="none" stroke="#d29922" stroke-width="1.5" marker-end="url(#arrN)"/>
+      <text x="420" y="468" fill="#d29922" text-anchor="middle">PositionUpdated event</text>
+      <!-- 13 -->
+      <path d="M 315 506 C 220 506 200 518 105 518" fill="none" stroke="#58a6ff" stroke-width="1.5" marker-end="url(#arrN)"/>
+      <text x="190" y="500" fill="#58a6ff" text-anchor="middle">WS /ws/positions + /ws/orders push</text>
+    </g>
+    <text x="30" y="600" fill="#8b949e" font-size="12">Teardown on shutdown, in ownership order: adapter sign-off → transport closed → exchange server stopped. Paper gateway remains the default; NNF demo credentials are local settings only, never used against live NSE.</text>
+  </svg>
+  </div>
+</section>
+
+<!-- ============================== 4. NNF STACK ============================== -->
+<section>
+  <h2><span class="n">04</span>NNF Protocol Layer — Offline, Spec-Faithful (v9.49)</h2>
+  <p class="sub">Each box is a module under <code>src/trading_platform/gateways/nnf/</code>. Everything is verified by unit + integration tests; a completion plan tracks the remaining spec chapters.</p>
+  <div class="svg-wrap">
+  <svg viewBox="0 0 1080 430" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="NNF protocol stack layers">
+    <defs>
+      <marker id="arrL" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+        <path d="M 0 0 L 10 5 L 0 10 z" fill="#bc8cff"/>
+      </marker>
+    </defs>
+    <g font-size="11" fill="#8b949e">
+      <rect x="60"  y="30" width="480" height="52" rx="9" fill="#1c2330" stroke="#bc8cff"/>
+      <text x="80" y="52" fill="#e6edf3" font-size="13" font-weight="700">adapter.py</text>
+      <text x="80" y="70" fill="#8b949e">sign-on handshake · background reader · on_execution callback → OMS</text>
+      <rect x="580" y="30" width="440" height="52" rx="9" fill="#1c2330" stroke="#bc8cff"/>
+      <text x="600" y="52" fill="#e6edf3" font-size="13" font-weight="700">loopback.py</text>
+      <text x="600" y="70" fill="#8b949e">FakeExchangeServer · deterministic session/order state · auto-fill 2222</text>
+      <line x1="300" y1="82" x2="300" y2="104" stroke="#bc8cff" marker-end="url(#arrL)"/>
+      <line x1="800" y1="82" x2="800" y2="104" stroke="#bc8cff" marker-end="url(#arrL)"/>
+
+      <rect x="60"  y="104" width="480" height="52" rx="9" fill="#1c2330" stroke="#bc8cff"/>
+      <text x="80" y="126" fill="#e6edf3" font-size="13" font-weight="700">transport.py · TcpTransport</text>
+      <text x="80" y="144" fill="#8b949e">real asyncio TCP loopback (127.0.0.1, ephemeral port) · pluggable transform</text>
+      <rect x="580" y="104" width="440" height="52" rx="9" fill="#1c2330" stroke="#bc8cff"/>
+      <text x="600" y="126" fill="#e6edf3" font-size="13" font-weight="700">protocol/framing.py</text>
+      <text x="600" y="144" fill="#8b949e">length-based framing · partial-read handling · checksum slot</text>
+      <line x1="300" y1="156" x2="300" y2="178" stroke="#bc8cff" marker-end="url(#arrL)"/>
+      <line x1="800" y1="156" x2="800" y2="178" stroke="#bc8cff" marker-end="url(#arrL)"/>
+
+      <rect x="60"  y="178" width="480" height="52" rx="9" fill="#1c2330" stroke="#bc8cff"/>
+      <text x="80" y="200" fill="#e6edf3" font-size="13" font-weight="700">protocol/codec.py</text>
+      <text x="80" y="218" fill="#8b949e">pack/unpack full response/confirmation message set</text>
+      <rect x="580" y="178" width="440" height="52" rx="9" fill="#1c2330" stroke="#bc8cff"/>
+      <text x="600" y="200" fill="#e6edf3" font-size="13" font-weight="700">protocol/messages.py</text>
+      <text x="600" y="218" fill="#8b949e">316 B MS_OE_REQUEST field map · MS_SIGNON 278 B · MS_TRADE_CONFIRM 296 B</text>
+      <line x1="300" y1="230" x2="300" y2="252" stroke="#bc8cff" marker-end="url(#arrL)"/>
+      <line x1="800" y1="230" x2="800" y2="252" stroke="#bc8cff" marker-end="url(#arrL)"/>
+
+      <rect x="60"  y="252" width="480" height="52" rx="9" fill="#1c2330" stroke="#bc8cff"/>
+      <text x="80" y="274" fill="#e6edf3" font-size="13" font-weight="700">protocol/encryption.py</text>
+      <text x="80" y="292" fill="#8b949e">AES-256-GCM: 32 B key · 16 B IV · 12 B AAD · 16 B tag · dynamic-IV counters</text>
+      <rect x="580" y="252" width="440" height="52" rx="9" fill="#1c2330" stroke="#bc8cff"/>
+      <text x="600" y="274" fill="#e6edf3" font-size="13" font-weight="700">protocol/validation.py</text>
+      <text x="600" y="292" fill="#8b949e">mod/cancel mappers · reject reasons · unknown/already-cancelled/double-cancel</text>
+      <line x1="300" y1="304" x2="300" y2="326" stroke="#bc8cff" marker-end="url(#arrL)"/>
+      <line x1="800" y1="304" x2="800" y2="326" stroke="#bc8cff" marker-end="url(#arrL)"/>
+
+      <rect x="60" y="326" width="960" height="52" rx="9" fill="#1c2330" stroke="#bc8cff"/>
+      <text x="80" y="348" fill="#e6edf3" font-size="13" font-weight="700">protocol/broadcast.py · fixtures.py · fixtures/</text>
+      <text x="80" y="366" fill="#8b949e">BCAST packet handling · spec-derived synthetic fixtures · trimmed-NNF family (20000/20040/…) · spread MBP 7211/17211</text>
+    </g>
+    <text x="60" y="408" fill="#8b949e" font-size="12">Coverage: sign-on 2300/2301 · orders 2000/2040/2070 → 2073/2074/2075, 2231, 2042/2072 · trades 2222/2212/2282/2286/2287/2288 · download 7000/7011/7021/7031 · batch cancel 9002 · bhavcopy 1833/11833/1836/1837/1838/1862 · give-up 4506/4507 · immediate ack 20401–20417 · CM-BM family · direct-interface login 2400/2401, 23008/23009, 23000/23001, 20322.</text>
+  </svg>
+  </div>
+</section>
+
+<!-- ============================== 5. MODULE MAP ============================== -->
+<section>
+  <h2><span class="n">05</span>Repository Map</h2>
+  <p class="sub">Layered package layout under <code>src/trading_platform/</code> — domain stays exchange-neutral; only gateways translate external encodings.</p>
+  <div class="svg-wrap">
+  <svg viewBox="0 0 1080 430" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Repository module map">
+    <g font-size="12">
+      <rect x="30" y="24" width="320" height="62" rx="9" fill="#1c2330" stroke="#58a6ff"/>
+      <text x="48" y="48" fill="#e6edf3" font-weight="700">domain/</text>
+      <text x="48" y="66" fill="#8b949e" font-size="11">enums · models · events · state_machine</text>
+      <rect x="380" y="24" width="320" height="62" rx="9" fill="#1c2330" stroke="#d29922"/>
+      <text x="398" y="48" fill="#e6edf3" font-weight="700">oms/</text>
+      <text x="398" y="66" fill="#8b949e" font-size="11">service · risk engine · repositories</text>
+      <rect x="730" y="24" width="320" height="62" rx="9" fill="#1c2330" stroke="#3fb950"/>
+      <text x="748" y="48" fill="#e6edf3" font-weight="700">gateways/</text>
+      <text x="748" y="66" fill="#8b949e" font-size="11">base · paper · nnf/* · router · session</text>
+
+      <rect x="30" y="106" width="320" height="62" rx="9" fill="#1c2330" stroke="#f85149"/>
+      <text x="48" y="130" fill="#e6edf3" font-weight="700">positions/</text>
+      <text x="48" y="148" fill="#8b949e" font-size="11">avg-cost accounting · mark-to-market · P&amp;L</text>
+      <rect x="380" y="106" width="320" height="62" rx="9" fill="#1c2330" stroke="#39c5cf"/>
+      <text x="398" y="130" fill="#e6edf3" font-weight="700">market_data/</text>
+      <text x="398" y="148" fill="#8b949e" font-size="11">provider abstraction · simulated feed · nnf.py</text>
+      <rect x="730" y="106" width="320" height="62" rx="9" fill="#1c2330" stroke="#bc8cff"/>
+      <text x="748" y="130" fill="#e6edf3" font-weight="700">execution/</text>
+      <text x="748" y="148" fill="#8b949e" font-size="11">algorithms (Immediate/TWAP/POV) · engine</text>
+
+      <rect x="30" y="188" width="320" height="62" rx="9" fill="#1c2330" stroke="#58a6ff"/>
+      <text x="48" y="212" fill="#e6edf3" font-weight="700">api/</text>
+      <text x="48" y="230" fill="#8b949e" font-size="11">routes · websocket hub · context</text>
+      <rect x="380" y="188" width="320" height="62" rx="9" fill="#1c2330" stroke="#58a6ff"/>
+      <text x="398" y="212" fill="#e6edf3" font-weight="700">application/</text>
+      <text x="398" y="230" fill="#8b949e" font-size="11">composition root · build_context · market loop</text>
+      <rect x="730" y="188" width="320" height="62" rx="9" fill="#1c2330" stroke="#58a6ff"/>
+      <text x="748" y="212" fill="#e6edf3" font-weight="700">infrastructure/</text>
+      <text x="748" y="230" fill="#8b949e" font-size="11">event_bus (in-memory + Redis) · database</text>
+
+      <rect x="30" y="270" width="320" height="62" rx="9" fill="#1c2330" stroke="#d29922"/>
+      <text x="48" y="294" fill="#e6edf3" font-weight="700">config/ · main.py</text>
+      <text x="48" y="312" fill="#8b949e" font-size="11">Settings (TRADING_* env) · FastAPI lifespan</text>
+      <rect x="380" y="270" width="320" height="62" rx="9" fill="#1c2330" stroke="#3fb950"/>
+      <text x="398" y="294" fill="#e6edf3" font-weight="700">tests/ (unit + integration)</text>
+      <text x="398" y="312" fill="#8b949e" font-size="11">state machine · risk · NNF codec/framing/encryption · e2e flows</text>
+      <rect x="730" y="270" width="320" height="62" rx="9" fill="#1c2330" stroke="#58a6ff"/>
+      <text x="748" y="294" fill="#e6edf3" font-weight="700">frontend/</text>
+      <text x="748" y="312" fill="#8b949e" font-size="11">React + TS + Vite · WS hooks · components</text>
+
+      <text x="30" y="376" fill="#8b949e" font-size="12">Gates: <tspan fill="#3fb950">pytest -q</tspan> (255) · <tspan fill="#3fb950">ruff check</tspan> · <tspan fill="#3fb950">mypy src</tspan> · <tspan fill="#3fb950">npm run build</tspan> (tsc + vite)</text>
+    </g>
+  </svg>
+  </div>
+</section>
+
+<!-- ============================== 6. ROADMAP ============================== -->
+<section>
+  <h2><span class="n">06</span>Roadmap Status</h2>
+  <p class="sub">Four phases; the NNF completion plan tracks spec-chapter coverage against <code>TP_FO_Trimmed_NNF_PROTOCOL_9.49</code>.</p>
+  <div class="svg-wrap">
+  <svg viewBox="0 0 1080 300" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Roadmap timeline">
+    <defs>
+      <marker id="arrT" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M 0 0 L 10 5 L 0 10 z" fill="#8b949e"/>
+      </marker>
+    </defs>
+    <line x1="80" y1="150" x2="1000" y2="150" stroke="#2d3748" stroke-width="3" marker-end="url(#arrT)"/>
+    <g font-size="11.5" fill="#8b949e" text-anchor="middle">
+      <circle cx="200" cy="150" r="12" fill="#0d1117" stroke="#3fb950" stroke-width="3"/>
+      <circle cx="460" cy="150" r="12" fill="#0d1117" stroke="#3fb950" stroke-width="3"/>
+      <circle cx="720" cy="150" r="12" fill="#0d1117" stroke="#3fb950" stroke-width="3"/>
+      <circle cx="960" cy="150" r="12" fill="#0d1117" stroke="#d29922" stroke-width="3"/>
+      <text x="200" y="186" fill="#3fb950" font-weight="700">Phase 1 ✓</text>
+      <text x="200" y="204">OMS core · risk · state machine · paper gateway · REST/WS terminal · TWAP/POV</text>
+      <text x="460" y="186" fill="#3fb950" font-weight="700">Phase 2 ✓</text>
+      <text x="460" y="204">market-driven fills · simulated feed · mark-to-market · React terminal · NNF foundation</text>
+      <text x="720" y="186" fill="#3fb950" font-weight="700">Phase 3 ✓</text>
+      <text x="720" y="204">full offline NNF v9.49: codec · framing · AES-GCM · TCP loopback · trade-confirm family</text>
+      <text x="960" y="186" fill="#d29922" font-weight="700">Phase 4 ▸</text>
+      <text x="960" y="204">NNF loopback wired into app · completion plan remaining chapters</text>
+      <text x="960" y="224">later: live NNF socket · Redis bus · VWAP/Iceberg · reconnection</text>
+      <text x="200" y="132">done</text><text x="460" y="132">done</text><text x="720" y="132">done</text><text x="960" y="132">in progress</text>
+      <text x="540" y="268" fill="#8b949e" font-size="12">Open items in the completion plan: 7206/7325/7326/7201/7203/7204/7130/7220/7338/6013 broadcasts · DR-site reconnect · reset userid 5584/5585 · kill-switch response · interactive order-limit update.</text>
+    </g>
+  </svg>
+  </div>
+</section>
+
+</main>
+<footer>Indian Trading Infrastructure Platform · visualization generated from the repository README, docs/NNF_COMPLETION_PLAN.md and source layout.</footer>
+</body>
+</html>

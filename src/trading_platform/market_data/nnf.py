@@ -518,6 +518,12 @@ class NNFBroadcastMarketDataProvider(MarketDataProvider):
     def get_continuity(self) -> BroadcastContMessage | None:
         return self._continuity
 
+    def is_outage_active(self) -> bool:
+        """DR-45 outage state: a start-of-outage (5294, status=1) has been
+        received and no end-of-outage (status=0) has arrived yet."""
+        continuity = self._continuity
+        return continuity is not None and continuity.status == 1
+
     def get_spread_mbp(self, token: int) -> SpreadMbpMessage | None:
         return self._spread_mb.get(token)
 

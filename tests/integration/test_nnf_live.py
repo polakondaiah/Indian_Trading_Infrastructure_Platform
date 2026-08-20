@@ -6,6 +6,7 @@ the new-encryption (AES-GCM) and plain (MD5) modes, including order flow,
 reconnect, and the master-data push on sign-on.
 """
 
+import asyncio
 from decimal import Decimal
 
 import pytest
@@ -127,6 +128,70 @@ class TestLiveEncryptedSession:
         try:
             assert adapter.is_connected
             assert await adapter.get_open_orders() == []
+        finally:
+            await adapter.disconnect()
+            await server.close()
+
+    async def test_dr45_outage_clears_outstanding_orders(self, encrypted_server) -> None:
+        """A start-of-outage (5294 status=1) clears tracked orders (Ch 12)."""
+        server = encrypted_server
+        adapter = LiveNnfAdapter(
+            config=LiveNnfConfig(
+                gr_host=server.host,
+                gr_port=server.bound_port,
+                box_id=100,
+                broker_id="BR001",
+                user_id=7,
+                password="Neat@FO1",
+                new_encryption=True,
+            )
+        )
+        await adapter.connect()
+        try:
+            await adapter.submit_order(make_request("c-outage-1"))
+            assert adapter._client_order_id_for(1) == "c-outage-1"
+            await server.push_outage(start=True, stream_number=1)
+            await asyncio.sleep(0.1)
+            # Start-of-outage clears the member's order mappings because the
+            # exchange cancels them without confirmation.
+            assert adapter.outage_active is True
+            assert adapter._client_order_id_for(1) is None
+            await server.push_outage(start=False, stream_number=1)
+            await asyncio.sleep(0.1)
+            assert adapter.outage_active is False
+        finally:
+            await adapter.disconnect()
+            await server.close()
+
+    async def test_reconnect_recovers_messages_sent_while_down(self, encrypted_server) -> None:
+        """Reconnect pulls the journal so messages broadcast while down are
+        recovered (DR-45 / Ch 11)."""
+        server = encrypted_server
+        adapter = LiveNnfAdapter(
+            config=LiveNnfConfig(
+                gr_host=server.host,
+                gr_port=server.bound_port,
+                box_id=100,
+                broker_id="BR001",
+                user_id=7,
+                password="Neat@FO1",
+                new_encryption=True,
+            )
+        )
+        await adapter.connect()
+        try:
+            await adapter.submit_order(make_request("c-jrnl-1"))
+            watermark = adapter._expected_sequence
+            # The exchange pushes an outage broadcast while the member is away.
+            await server.push_outage(start=True, stream_number=1)
+            await adapter.reconnect()
+            # After the reconnect the outage state is known: the replay carried
+            # the start-of-outage, and a fresh order still works.
+            await asyncio.sleep(0.2)
+            assert adapter.outage_active is True
+            assert adapter._expected_sequence > watermark
+            order_id = await adapter.submit_order(make_request("c-jrnl-2"))
+            assert order_id == "NNF-0000000002"
         finally:
             await adapter.disconnect()
             await server.close()

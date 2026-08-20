@@ -40,7 +40,11 @@ from dataclasses import dataclass, field
 from trading_platform.gateways.nnf.protocol.broadcast import (
     pack_broadcast_envelope,
 )
-from trading_platform.gateways.nnf.protocol.codec import NNFCodec, decode_header
+from trading_platform.gateways.nnf.protocol.codec import (
+    NNFCodec,
+    decode_header,
+    encode_header,
+)
 from trading_platform.gateways.nnf.protocol.encryption import (
     AesGcmTransform,
     derive_aes_gcm_transform,
@@ -267,6 +271,11 @@ class FakeExchangeServer:
     #: data packets (SECURITY_OPEN_PRICE 6013, BCAST_INDEX_MSTR_CHG 7325 and
     #: BCAST_INDEX_MAP_TABLE 7326) immediately after a successful sign-on.
     push_master_data_on_sign_on: bool = False
+    #: DR-45 outage simulation: while true the exchange broadcasts a start-of-
+    #: outage (5294, status=1) to every connected client and replays it on each
+    #: new sign-on (spec Chapter 12 / DR-45 step 3), so a reconnecting member
+    #: receives it as part of the reconnect sequence.
+    outage_active: bool = False
     _server: asyncio.Server | None = field(default=None, repr=False)
     _orders: dict[int, _OrderState] = field(default_factory=dict, repr=False)
     _writers: dict[int, asyncio.StreamWriter] = field(default_factory=dict, repr=False)
@@ -389,6 +398,15 @@ class FakeExchangeServer:
                             await self._write_packet(
                                 writer, master, transform=active_transform
                             )
+                    if self.outage_active:
+                        # DR-45 step 3: a member reconnecting while the primary
+                        # site is down receives the start-of-outage (5294)
+                        # immediately after sign-on so it can clear orders.
+                        await self._write_packet(
+                            writer,
+                            self._outage_packet(0, status=1),
+                            transform=active_transform,
+                        )
         finally:
             with contextlib.suppress(ValueError):
                 self._connected_writers.remove(writer)
@@ -1601,6 +1619,39 @@ class FakeExchangeServer:
         for writer in writers:
             for message in sequence:
                 await self._write_packet(writer, codec.encode(message))
+
+    async def push_outage(
+        self, *, start: bool = True, stream_number: int = 0
+    ) -> None:
+        """Push a DR-45 outage broadcast (5294) to every connected client.
+
+        ``start=True`` sends a start-of-outage (status=1), ``start=False`` the
+        end-of-outage (status=0). The message is recorded in the retransmission
+        history so journal downloads replay it, mirroring spec Chapter 12 /
+        DR-45 where a reconnecting member receives the outage state through
+        the download stream.
+        """
+        self.outage_active = start
+        for writer in list(self._connected_writers):
+            await self._write_packet(
+                writer, self._outage_packet(stream_number, status=1 if start else 0)
+            )
+
+    def _outage_packet(self, stream_number: int, *, status: int) -> bytes:
+        """Build the 244-byte 5294 packet with a MESSAGE_HEADER (direct interface).
+
+        The direct interface carries 5294 under a MESSAGE_HEADER (transcode at
+        offset 0); the broadcast envelope path uses BCAST_HEADER instead. The
+        interactive framing lets the adapter's pump (``codec.decode``) parse it
+        as a :class:`BroadcastContMessage`.
+        """
+        buffer = bytearray(b"\x00" * 244)
+        buffer[:40] = encode_header(
+            MESSAGE_HEADER(transaction_code=5294, message_length=244)
+        )
+        struct.pack_into(">h", buffer, 40, stream_number)
+        struct.pack_into(">h", buffer, 42, status)
+        return bytes(buffer)
 
     async def push_give_up(
         self,

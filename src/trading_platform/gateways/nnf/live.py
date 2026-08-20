@@ -107,7 +107,12 @@ class LiveNnfAdapter(NNFAdapter):
         await super().connect()
 
     async def reconnect(self) -> None:
-        """Re-establish the session end to end (new GR + box login)."""
+        """Re-establish the session end to end (new GR + box login).
+
+        Also pulls the journal from the sequence watermark so messages sent
+        while the member was disconnected are recovered (DR-45 / Ch 11).
+        """
+        watermark = max(0, self._expected_sequence - 1)
         await self._stop_heartbeat()
         self._session_active = False
         if self._pump_task is not None:
@@ -126,6 +131,10 @@ class LiveNnfAdapter(NNFAdapter):
             self._live_config.gateway_host or self._live_config.gr_host, 0
         )
         await self.connect()
+        with contextlib.suppress(Exception):
+            # The DR replay is best-effort; the next live frame still triggers
+            # gap recovery if this pull fails.
+            await self.retransmit(watermark)
 
     async def _box_login_transport(self) -> TcpTransport:
         """Run GR + secure-box registration + box sign-on, return the transport.
